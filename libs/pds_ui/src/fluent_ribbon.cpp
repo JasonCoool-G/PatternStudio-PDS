@@ -252,7 +252,13 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
         auto* darkBtn = makeLargeActionBtn(QStringLiteral("护眼深色"), "theme_dark", "theme_dark", "theme_dark", true);
         auto* lightBtn = makeLargeActionBtn(QStringLiteral("浅色主题"), "theme_light", "theme_light", "theme_light", true);
         darkBtn->setChecked(true);
+#ifdef Q_OS_MACOS
+        auto* glassBtn = makeLargeActionBtn(QStringLiteral("磨砂增强"), "toolbar_layout", "theme_dark", "toggle_glass_clarity", true);
+        glassBtn->setChecked(false);
+        hl->addWidget(makeGroup(QStringLiteral("界面主题与液态玻璃"), {darkBtn, lightBtn, glassBtn}));
+#else
         hl->addWidget(makeGroup(QStringLiteral("界面主题"), {darkBtn, lightBtn}));
+#endif
         hl->addStretch(1);
         registerTab(QStringLiteral("视图与设置"), page);
     }
@@ -283,9 +289,16 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
 QWidget* FluentRibbon::buildUnifiedTitleBar() {
     headerBar_ = new QWidget(this);
     headerBar_->setObjectName("UnifiedTitleBar");
+#ifdef Q_OS_MACOS
+    headerBar_->setFixedHeight(38);
+    auto* lay = new QHBoxLayout(headerBar_);
+    // Reserve space for native macOS traffic lights (close/minimize/zoom)
+    lay->setContentsMargins(78, 0, 10, 0);
+#else
     headerBar_->setFixedHeight(36);
     auto* lay = new QHBoxLayout(headerBar_);
     lay->setContentsMargins(8, 0, 0, 0);
+#endif
     lay->setSpacing(2);
 
     // Brand + Compact Document Title
@@ -362,6 +375,7 @@ QWidget* FluentRibbon::buildUnifiedTitleBar() {
     lay->addWidget(collapseBtn_);
     lay->addSpacing(4);
 
+#ifndef Q_OS_MACOS
     // Custom Window Control Buttons (— □ ×)
     auto addWinCtrl = [&](const QString& icon, const QString& helpId, bool isClose) -> QToolButton* {
         auto* b = new QToolButton(headerBar_);
@@ -380,6 +394,7 @@ QWidget* FluentRibbon::buildUnifiedTitleBar() {
     connect(minBtn_, &QToolButton::clicked, this, &FluentRibbon::windowMinimizeRequested);
     connect(maxBtn_, &QToolButton::clicked, this, &FluentRibbon::windowMaximizeToggleRequested);
     connect(closeBtn_, &QToolButton::clicked, this, &FluentRibbon::windowCloseRequested);
+#endif
 
     return headerBar_;
 }

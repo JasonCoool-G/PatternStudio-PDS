@@ -1,7 +1,18 @@
-name: Build macOS Installer
+name: Build macOS Golden Gate ARM64 Installer
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "GitHub-hosted macOS ARM64 runner pool"
+        required: false
+        default: "macos-26"
+        type: choice
+        options:
+          - macos-26
+          - macos-27
+          - macos-15
+          - macos-latest
   push:
     branches: [ main ]
     paths-ignore:
@@ -9,22 +20,20 @@ on:
       - 'installer/**'
 
 jobs:
-  build-macos:
-    name: macOS ${{ matrix.arch }} (.app & .dmg)
-    runs-on: ${{ matrix.runner }}
+  build-macos-arm64:
+    name: macOS Golden Gate arm64 (Liquid Glass .dmg)
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-26' }}
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x64
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Show macOS Runner Info
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version || true
 
       - name: Install Qt 6, CMake, Ninja
         env:
@@ -35,10 +44,12 @@ jobs:
           echo "QT_PREFIX=$QT_PREFIX" >> "$GITHUB_ENV"
           echo "$QT_PREFIX/bin" >> "$GITHUB_PATH"
 
-      - name: Configure & Build Release
+      - name: Configure & Build Release (Apple Silicon arm64)
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
             -DPDS_BUILD_TESTS=ON
           cmake --build build --parallel
@@ -51,14 +62,17 @@ jobs:
           echo "=== Running GUI & Business Workflow Tests ==="
           ctest --test-dir build --output-on-failure -R "test_ui_audit|test_business_workflow" || true
 
-      - name: Assemble Standalone .app Bundle & .dmg
+      - name: Assemble Standalone Liquid Glass .app & .dmg
         run: |
           set -euo pipefail
           APP="build/bin/PatternStudio.app"
           FW="$APP/Contents/Frameworks"
           EXE="$APP/Contents/MacOS/PatternStudio"
-          DMG="dist/PatternStudio_PDS_v1.0_macOS_${{ matrix.arch }}.dmg"
+          DMG="dist/PatternStudio_PDS_v1.0_macOS_GoldenGate_arm64.dmg"
           mkdir -p "$FW" dist dmg_stage
+
+          # Verify arm64 binary
+          file "$EXE"
 
           # 1. Copy all 7 project dylibs into Contents/Frameworks
           cp -f build/bin/libpds_*.dylib "$FW/"
@@ -106,17 +120,17 @@ jobs:
           cp -R "$APP" dmg_stage/
           ln -s /Applications dmg_stage/Applications
           hdiutil create \
-            -volname "PatternStudio PDS v1.0 (${{ matrix.arch }})" \
+            -volname "PatternStudio PDS v1.0 (Golden Gate arm64)" \
             -srcfolder dmg_stage \
             -ov -format UDZO \
             "$DMG"
 
           ls -lh "$DMG"
 
-      - name: Upload macOS DMG Artifact
+      - name: Upload macOS Golden Gate ARM64 DMG
         uses: actions/upload-artifact@v4
         with:
-          name: PatternStudio_PDS_v1.0_macOS_${{ matrix.arch }}
-          path: dist/PatternStudio_PDS_v1.0_macOS_${{ matrix.arch }}.dmg
+          name: PatternStudio_PDS_v1.0_macOS_GoldenGate_arm64
+          path: dist/PatternStudio_PDS_v1.0_macOS_GoldenGate_arm64.dmg
           if-no-files-found: error
           retention-days: 30

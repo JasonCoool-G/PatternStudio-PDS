@@ -1,4 +1,6 @@
 #include "pds_ui/ui_animations.hpp"
+#include "pds_ui/macos_liquid_glass.hpp"
+#include "pds_guide/rich_tooltip.hpp"
 
 #include <QApplication>
 #include <QEasingCurve>
@@ -48,6 +50,9 @@ void UiAnimationManager::installOnApp(QApplication* app) {
 bool UiAnimationManager::eventFilter(QObject* obj, QEvent* event) {
     if (event->type() == QEvent::Show) {
         if (auto* menu = qobject_cast<QMenu*>(obj)) {
+#ifdef Q_OS_MACOS
+            macos::applyLiquidGlassToPopup(menu, pds::guide::RichTooltipManager::instance().isDarkTheme(), 12.0);
+#endif
             if (!menu->property("_pdsAnimating").toBool()) {
                 menu->setProperty("_pdsAnimating", true);
                 cancelActiveAnim(menu);

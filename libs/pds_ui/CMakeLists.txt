@@ -52,4 +52,10 @@ target_link_libraries(pds_ui PUBLIC
 
 if(WIN32)
     target_link_libraries(pds_ui PRIVATE dwmapi user32)
+elseif(APPLE)
+    target_sources(pds_ui PRIVATE src/macos_liquid_glass.mm)
+    set_source_files_properties(src/macos_liquid_glass.mm PROPERTIES
+        COMPILE_OPTIONS "-fobjc-arc"
+    )
+    target_link_libraries(pds_ui PRIVATE "-framework AppKit" "-framework QuartzCore")
 endif()

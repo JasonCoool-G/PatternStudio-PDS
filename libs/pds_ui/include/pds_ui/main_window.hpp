@@ -100,6 +100,7 @@ private:
     bool showSegmentLengths_ = false;
     bool showSeamAllowance_ = true;
     bool darkTheme_ = true;
+    bool highContrastGlass_ = false;
     bool winStyled_ = false;
     bool rightDrawerExpanded_ = false;
     int rightDrawerTab_ = 0;

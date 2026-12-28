@@ -4,6 +4,7 @@
 #include "pds_ui/fluent_ribbon.hpp"
 #include "pds_ui/fluent_theme.hpp"
 #include "pds_ui/left_toolbox.hpp"
+#include "pds_ui/macos_liquid_glass.hpp"
 #include "pds_ui/move_point_dialog.hpp"
 #include "pds_ui/nesting_dialog.hpp"
 #include "pds_ui/panels.hpp"
@@ -78,7 +79,13 @@ MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent),
       autosave_(),
       tools_(history_) {
+#ifdef Q_OS_MACOS
+    // Keep native macOS traffic lights, rounded window corners, and Liquid Glass shadow
+    setWindowFlags(Qt::Window | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
+    setAttribute(Qt::WA_TranslucentBackground, true);
+#else
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint);
+#endif
     setWindowIcon(FluentTheme::makeSvgIcon("brand", "#3AA0FF", 24));
     resize(1440, 900);
     setMinimumSize(1120, 680);
@@ -118,6 +125,11 @@ void MainWindow::showEvent(QShowEvent* event) {
         DwmExtendFrameIntoClientArea(hwnd, &margins);
         SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+#elif defined(Q_OS_MACOS)
+    if (!winStyled_) {
+        winStyled_ = true;
+        macos::configureLiquidGlassWindow(this, darkTheme_, highContrastGlass_);
     }
 #endif
     if (ribbon_) ribbon_->setMaximizedState(isMaximized());
@@ -819,6 +831,12 @@ void MainWindow::onActionTriggered(const QString& actionId) {
         setDarkTheme(false);
     } else if (actionId == "theme_dark") {
         setDarkTheme(true);
+    } else if (actionId == "toggle_glass_clarity") {
+        highContrastGlass_ = !highContrastGlass_;
+        ribbon_->setToggleState("toggle_glass_clarity", highContrastGlass_);
+#ifdef Q_OS_MACOS
+        macos::updateLiquidGlassAppearance(this, darkTheme_, highContrastGlass_);
+#endif
     } else if (actionId == "cursor_hint_toggle") {
         const bool next = !canvas_->showCursorToolHint();
         canvas_->setShowCursorToolHint(next);
@@ -843,6 +861,9 @@ void MainWindow::setDarkTheme(bool dark) {
     darkTheme_ = dark;
     FluentTheme::applyToApplication(qApp, dark);
     RichTooltipManager::instance().setDarkTheme(dark);
+#ifdef Q_OS_MACOS
+    macos::updateLiquidGlassAppearance(this, dark, highContrastGlass_);
+#endif
     canvas_->setDarkCanvas(dark);
     ribbon_->setDarkTheme(dark);
     ribbon_->setToggleState("theme_dark", dark);
