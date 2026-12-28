@@ -9,18 +9,27 @@ on:
       - 'installer/**'
 
 jobs:
-  build-macos-arm64:
-    name: macOS arm64 (.app & .dmg)
-    runs-on: macos-latest
-    timeout-minutes: 25
+  build-macos:
+    name: macOS ${{ matrix.arch }} (.app & .dmg)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Qt 6, CMake, Ninja
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          brew update
           brew install qt@6 ninja cmake
           QT_PREFIX="$(brew --prefix qt@6)"
           echo "QT_PREFIX=$QT_PREFIX" >> "$GITHUB_ENV"
@@ -48,6 +57,7 @@ jobs:
           APP="build/bin/PatternStudio.app"
           FW="$APP/Contents/Frameworks"
           EXE="$APP/Contents/MacOS/PatternStudio"
+          DMG="dist/PatternStudio_PDS_v1.0_macOS_${{ matrix.arch }}.dmg"
           mkdir -p "$FW" dist dmg_stage
 
           # 1. Copy all 7 project dylibs into Contents/Frameworks
@@ -96,17 +106,17 @@ jobs:
           cp -R "$APP" dmg_stage/
           ln -s /Applications dmg_stage/Applications
           hdiutil create \
-            -volname "PatternStudio PDS v1.0" \
+            -volname "PatternStudio PDS v1.0 (${{ matrix.arch }})" \
             -srcfolder dmg_stage \
             -ov -format UDZO \
-            dist/PatternStudio_PDS_v1.0_macOS_arm64.dmg
+            "$DMG"
 
-          ls -lh dist/PatternStudio_PDS_v1.0_macOS_arm64.dmg
+          ls -lh "$DMG"
 
       - name: Upload macOS DMG Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PatternStudio_PDS_v1.0_macOS_arm64
-          path: dist/PatternStudio_PDS_v1.0_macOS_arm64.dmg
+          name: PatternStudio_PDS_v1.0_macOS_${{ matrix.arch }}
+          path: dist/PatternStudio_PDS_v1.0_macOS_${{ matrix.arch }}.dmg
           if-no-files-found: error
           retention-days: 30
