@@ -39,6 +39,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -48,6 +49,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <QtConcurrent/QtConcurrent>
 #include <algorithm>
 #include <set>
@@ -177,9 +179,35 @@ bool MainWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr
     return QMainWindow::nativeEvent(eventType, message, result);
 }
 
+#ifndef Q_OS_WIN
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == ribbon_ && event && ribbon_) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() == Qt::LeftButton && ribbon_->isHeaderDraggableAt(me->globalPosition().toPoint())) {
+                if (QWindow* wh = windowHandle()) {
+                    if (wh->startSystemMove()) return true;
+                }
+            }
+        } else if (event->type() == QEvent::MouseButtonDblClick) {
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() == Qt::LeftButton && ribbon_->isHeaderDraggableAt(me->globalPosition().toPoint())) {
+                if (isMaximized()) showNormal();
+                else showMaximized();
+                return true;
+            }
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+#endif
+
 void MainWindow::buildLayout() {
     // ONE Single Unified Title Bar + QAT + Inline 9-Tab Bar + Collapsible Ribbon Strip
     ribbon_ = new FluentRibbon(this);
+#ifndef Q_OS_WIN
+    ribbon_->installEventFilter(this);
+#endif
     setMenuWidget(ribbon_);
 
     // 12 Independent CATIA-style movable/floatable/dockable perimeter QToolBars

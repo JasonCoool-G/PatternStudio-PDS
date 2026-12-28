@@ -36,7 +36,10 @@ target_link_libraries(benchmark_score PRIVATE
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
-    psapi
 )
+
+if(WIN32)
+    target_link_libraries(benchmark_score PRIVATE psapi)
+endif()
 
 set_target_properties(benchmark_score PROPERTIES AUTOMOC ON)

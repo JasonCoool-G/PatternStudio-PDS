@@ -71,6 +71,9 @@ protected:
     void showEvent(QShowEvent* event) override;
     void changeEvent(QEvent* event) override;
     bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
+#ifndef Q_OS_WIN
+    bool eventFilter(QObject* watched, QEvent* event) override;
+#endif
     void keyPressEvent(QKeyEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 

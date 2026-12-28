@@ -589,12 +589,12 @@ QString FluentTheme::styleSheet(bool darkTheme) {
             QMainWindow, QDialog {
                 background-color: #242931;
                 color: #E6EAF0;
-                font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+                font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "SF Pro Text", "Microsoft YaHei", sans-serif;
                 font-size: 12px;
             }
             QWidget {
                 color: #E6EAF0;
-                font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+                font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "SF Pro Text", "Microsoft YaHei", sans-serif;
                 font-size: 12px;
             }
             #UnifiedTitleBar {
@@ -841,7 +841,7 @@ QString FluentTheme::styleSheet(bool darkTheme) {
     return QStringLiteral(R"(
         QMainWindow, QDialog, QWidget {
             background-color: #F3F2F1; color: #1B1A19;
-            font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+            font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "SF Pro Text", "Microsoft YaHei", sans-serif;
             font-size: 12px;
         }
         #UnifiedTitleBar { background-color: #0F6CBD; border-bottom: 1px solid #0B5394; min-height: 36px; max-height: 36px; }
