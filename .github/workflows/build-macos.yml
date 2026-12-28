@@ -10,7 +10,6 @@ on:
         type: choice
         options:
           - macos-26
-          - macos-27
           - macos-15
           - macos-latest
   push:
@@ -18,6 +17,7 @@ on:
     paths-ignore:
       - 'README.md'
       - 'installer/**'
+      - 'scripts/**'
 
 jobs:
   build-macos-arm64:
