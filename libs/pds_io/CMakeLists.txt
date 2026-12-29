@@ -3,6 +3,10 @@ add_library(pds_io SHARED
     src/dxf_exporter.cpp
     src/plt_exporter.cpp
     src/sample_patterns.cpp
+    src/svg_exporter.cpp
+    src/pdf_exporter.cpp
+    src/csv_report_exporter.cpp
+    src/dxf_layer_table.cpp
 )
 
 target_include_directories(pds_io PUBLIC

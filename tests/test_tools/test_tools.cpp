@@ -7,8 +7,10 @@
 #include "pds_guide/tool_help_registry.hpp"
 #include "pds_history/history_manager.hpp"
 #include "pds_tools/selection_filter.hpp"
+#include "pds_tools/shortcut_profile.hpp"
 #include "pds_tools/tool_ids.hpp"
 #include "pds_tools/tool_manager.hpp"
+#include "pds_geo/geo_workspace.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -135,7 +137,8 @@ static void testSelectionFilterAndState() {
 
 static void testToolDescriptorsAndShortcuts() {
     const auto& list = allToolDescriptors();
-    CHECK(list.size() == 48);
+    CHECK(list.size() == static_cast<size_t>(kToolCount));
+    CHECK(list.size() == 76);
     std::set<int> ids;
     std::set<std::string> keys;
     for (const auto& d : list) {
@@ -145,7 +148,10 @@ static void testToolDescriptorsAndShortcuts() {
         CHECK(d.nameEn != nullptr && d.nameEn[0] != '\0');
         CHECK(d.shortcut != nullptr);
         CHECK(d.hintZh != nullptr && d.hintZh[0] != '\0');
+        CHECK(d.categoryZh != nullptr && d.categoryZh[0] != '\0');
+        CHECK(d.iconId != nullptr && d.iconId[0] != '\0');
         CHECK(findToolDescriptor(d.id) == &d);
+        CHECK(&toolInfo(d.id) == &d);
         CHECK(findToolByKey(d.key) == &d);
     }
 
@@ -527,7 +533,8 @@ static void testAllToolOperations() {
     CHECK(tm.compareSelectedSegments());
     CHECK(tm.preview().statusMessage.find("差值") != std::string::npos);
 
-    // Rotate & Grainline keyboard shortcuts: [, ], -, Shift+-, =, Shift+=, Ctrl+/, Shift+/
+    // Rotate & Grainline keyboard shortcuts (PatternStudioHabit preset for - / = micro-rotate)
+    tm.shortcuts().setProfile(ShortcutProfile::PatternStudioHabit);
     tm.selection().clear();
     tm.selection().pieceIds.insert(pidA);
     double rot0 = hist.document().pieces[0].transform.rotationDeg();
@@ -544,6 +551,7 @@ static void testAllToolOperations() {
     CHECK(tm.handleKeyPress("Shift+-"));
     CHECK_NEAR(hist.document().pieces[0].transform.rotationDeg(), rot0, 1e-3);
     CHECK(tm.handleKeyPress("Ctrl+/"));
+    tm.shortcuts().setProfile(ShortcutProfile::OptitexNative);
 
     // Empirical Optitex PDS 19 Click-to-Walk (W):
     //   Click 1: Moving piece (RED DOT), Click 2: Stationary piece (snap, RED DOT, ZERO overlap),
@@ -1225,6 +1233,176 @@ void testHiddenSpaceSwitching() {
     CHECK(tm.spatialIndex().hitTest(hist.document(), ctrB, 10.0, FilterPiece).pieceId == pidB);
 }
 
+static void testTier2ShortcutsAndInteractiveUndoRedo() {
+    // 1. ShortcutProfileManager dual profiles, independent override, custom key & JSON round-trip
+    ShortcutProfileManager spm;
+    CHECK(spm.profile() == ShortcutProfile::OptitexNative);
+    CHECK(!spm.isIndependentOverride());
+    CHECK(spm.allBindings().size() >= 76);
+
+    // OptitexNative vs PatternStudioHabit key differences
+    std::string f3Optitex = spm.resolveActionForKey("F3");
+    CHECK(!f3Optitex.empty());
+    std::string eqOptitex = spm.resolveActionForKey("=");
+    CHECK(!eqOptitex.empty());
+    CHECK(!spm.resolveActionForKey("\\").empty());
+
+    spm.setProfile(ShortcutProfile::PatternStudioHabit);
+    CHECK(spm.profile() == ShortcutProfile::PatternStudioHabit);
+    std::string f3Modern = spm.resolveActionForKey("F3");
+    CHECK(f3Modern != f3Optitex);
+    std::string eqModern = spm.resolveActionForKey("=");
+    CHECK(eqModern != eqOptitex);
+
+    // Independent override & custom key
+    spm.setIndependentOverride(true);
+    CHECK(spm.isIndependentOverride());
+    spm.setCustomKey("tool:seam_corner", "Ctrl+Alt+S");
+    CHECK(ShortcutProfileManager::normalizeKeySequence(spm.effectiveKey("tool:seam_corner")) ==
+          ShortcutProfileManager::normalizeKeySequence("Ctrl+Alt+S"));
+    CHECK(spm.resolveActionForKey("Ctrl+Alt+S") == "tool:seam_corner");
+
+    std::string stateJson = spm.exportStateJson();
+    CHECK(!stateJson.empty());
+    ShortcutProfileManager spmLoaded;
+    CHECK(spmLoaded.importStateJson(stateJson));
+    CHECK(spmLoaded.profile() == ShortcutProfile::PatternStudioHabit);
+    CHECK(spmLoaded.isIndependentOverride());
+    CHECK(spmLoaded.resolveActionForKey("Ctrl+Alt+S") == "tool:seam_corner");
+
+    spmLoaded.resetCustomKeys();
+    CHECK(spmLoaded.customKeyMap().empty());
+
+    // 2. Tier 2 interactive tools & Undo/Redo closed loop
+    HistoryManager hist;
+    PatternDocument doc = makeTwoPieceDoc();
+    syncInitialLibrary(doc);
+    hist.reset(doc);
+    ToolManager tm(hist);
+    EntityId pidA = hist.document().pieces[0].id;
+    EntityId pidB = hist.document().pieces[1].id;
+
+    // 2a. SeamCornerTool & MatchSeam + Undo/Redo
+    tm.selection().clear();
+    tm.selection().pieceIds.insert(pidA);
+    CHECK(tm.applySeamCorner(CornerType::FoldedHem, 10.0));
+    CHECK(hist.document().pieces[0].boundary[0].cornerType == CornerType::FoldedHem);
+    CHECK(hist.undo());
+    CHECK(hist.document().pieces[0].boundary[0].cornerType == CornerType::Miter);
+    CHECK(hist.redo());
+    CHECK(hist.document().pieces[0].boundary[0].cornerType == CornerType::FoldedHem);
+
+    CHECK(tm.applySeamAllowance(16.0));
+    CHECK(tm.matchSeamBetweenPieces(pidA, pidB));
+    CHECK_NEAR(hist.document().pieces[1].boundary[0].seamAllowance, 16.0, 1e-4);
+    CHECK(hist.undo());
+    CHECK_NEAR(hist.document().pieces[1].boundary[0].seamAllowance, 10.0, 1e-4);
+    tm.rebuildSpatialIndex();
+
+    // 2b. DartWithCap, DartMulti, PleatWithCap, PleatToggle, FullnessTwoEnd + Undo/Redo
+    tm.selection().clear();
+    tm.selection().segments.insert({pidA, 0});
+    CHECK(tm.createDartWithCapOnSelection(22.0, 85.0, DartFoldDir::TowardsLeg1));
+    CHECK(hist.document().pieces[0].darts.size() == 1);
+    CHECK(hist.undo() && hist.document().pieces[0].darts.empty());
+    CHECK(hist.redo() && hist.document().pieces[0].darts.size() == 1);
+
+    tm.selection().clear();
+    tm.selection().segments.insert({pidB, 0});
+    CHECK(tm.createPleatWithCapOnSelection(PleatKind::Variable, 18.0, 8.0, true));
+    CHECK(hist.document().pieces[1].pleats.size() == 1);
+    EntityId plId = hist.document().pieces[1].pleats[0].id;
+    CHECK(tm.toggleSelectedPleat(plId));
+    CHECK(!hist.document().pieces[1].pleats[0].isOpen);
+    CHECK(hist.undo() && hist.document().pieces[1].pleats[0].isOpen);
+    CHECK(hist.redo() && !hist.document().pieces[1].pleats[0].isOpen);
+
+    // 2c. Notches & Buttons along segment, TrackLine, Exact segment length, Chamfer, Scale + Undo/Redo
+    PatternDocument doc2 = makeTwoPieceDoc();
+    syncInitialLibrary(doc2);
+    hist.reset(doc2);
+    pidA = hist.document().pieces[0].id;
+    pidB = hist.document().pieces[1].id;
+    tm.rebuildSpatialIndex();
+
+    tm.selection().clear();
+    tm.selection().segments.insert({pidA, 0});
+    CHECK(tm.addNotchesAlongSelectedSegment(3, NotchType::VNotch, 5.0, 3.0, 15.0, 15.0));
+    CHECK(hist.document().pieces[0].notches.size() == 3);
+    CHECK(hist.undo() && hist.document().pieces[0].notches.empty());
+
+    tm.selection().clear();
+    tm.selection().segments.insert({pidA, 1});
+    CHECK(tm.addButtonsAlongSelectedSegment(4, 2.5, 15.0, 15.0, 15.0));
+    CHECK(hist.document().pieces[0].drillHoles.size() == 4);
+    CHECK(hist.undo() && hist.document().pieces[0].drillHoles.empty());
+
+    tm.selection().clear();
+    tm.selection().pieceIds.insert(pidA);
+    CHECK(tm.saveTrackLineOnSelection("快照1"));
+    CHECK(hist.document().pieces[0].trackLines.size() == 1);
+    CHECK(tm.clearTrackLinesOnSelection());
+    CHECK(hist.document().pieces[0].trackLines.empty());
+    CHECK(hist.undo() && hist.document().pieces[0].trackLines.size() == 1);
+
+    tm.selection().clear();
+    tm.selection().segments.insert({pidA, 0});
+    CHECK(tm.setSelectedSegmentLength(240.0, true));
+    CHECK_NEAR(segmentArcLength(hist.document().pieces[0], 0), 240.0, 0.2);
+    CHECK(hist.undo());
+    CHECK_NEAR(segmentArcLength(hist.document().pieces[0], 0), 200.0, 0.2);
+
+    tm.selection().clear();
+    tm.selection().points.insert({pidA, hist.document().pieces[0].boundary[0].id});
+    CHECK(tm.chamferSelectedCorner(12.0));
+    CHECK(hist.document().pieces[0].boundary.size() == 5);
+    CHECK(hist.undo() && hist.document().pieces[0].boundary.size() == 4);
+
+    tm.selection().clear();
+    tm.selection().pieceIds.insert(pidA);
+    CHECK(tm.scaleSelectedPieces(105.0, 102.0, true, true));
+    CHECK_NEAR(computeBBox(rawBoundaryPoints(hist.document().pieces[0])).width(), 210.0, 0.5);
+    CHECK(hist.undo());
+    CHECK_NEAR(computeBBox(rawBoundaryPoints(hist.document().pieces[0])).width(), 200.0, 0.5);
+
+    // 2d. 4 Parametric primitives + Gusset + TracePiece + FoldPiece
+    CHECK(tm.addNewPolygonPiece("六角片", 6, 70.0));
+    CHECK(tm.addNewSectorPiece("扇形片", 50.0, 160.0, 90.0));
+    CHECK(tm.addNewArcPiece("弧腰头", 35.0, 200.0, 240.0));
+    CHECK(tm.addNewSpiralPiece("螺旋片", 1.2, 30.0, 35.0));
+    CHECK(tm.addNewGussetPiece(60.0, 120.0, 12.0));
+    CHECK(hist.document().pieces.size() == 7);
+    for (int u = 0; u < 5; ++u) CHECK(hist.undo());
+    CHECK(hist.document().pieces.size() == 2);
+
+    // 2e. M05 Constraints + Solve + Undo
+    CHECK(tm.addEqualSegmentsConstraint({{pidA, 1, false}, {pidB, 3, false}}, "侧缝约束", 0.25));
+    CHECK(hist.document().equalConstraints.size() == 1);
+    CHECK(tm.addPointConnection(pidA, hist.document().pieces[0].boundary[0].id,
+                                pidB, hist.document().pieces[1].boundary[0].id, "点连"));
+    CHECK(hist.document().pointConnections.size() == 1);
+    CHECK(tm.solveAllConstraints(pidA));
+    CHECK(hist.undo());
+
+    // 2f. F3 Lock piece & F9 Separate from library + Tool switching for 48..75
+    tm.shortcuts().setProfile(ShortcutProfile::OptitexNative);
+    tm.selection().clear();
+    tm.selection().pieceIds.insert(pidA);
+    CHECK(tm.handleKeyPress("F3"));
+    CHECK(hist.document().pieces[0].locked);
+    CHECK(tm.handleKeyPress("F3"));
+    CHECK(!hist.document().pieces[0].locked);
+    CHECK(tm.separateSelectedFromLibrary());
+    CHECK(hist.document().pieces[0].librarySourceId == kInvalidId);
+
+    for (int tid = 48; tid < kToolCount; ++tid) {
+        ToolId tool = static_cast<ToolId>(tid);
+        tm.setActiveTool(tool);
+        CHECK(!tm.activeToolCursorHint().empty());
+    }
+    tm.escapeToSelect();
+}
+
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
@@ -1238,6 +1416,7 @@ int main(int argc, char** argv) {
     testHelpRegistryAndDialogs();
     testAddNotchPointFirstAndConfirmDialog();
     testHiddenSpaceSwitching();
+    testTier2ShortcutsAndInteractiveUndoRedo();
 
     std::printf("test_tools: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

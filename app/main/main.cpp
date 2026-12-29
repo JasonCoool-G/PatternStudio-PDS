@@ -78,6 +78,11 @@ int main(int argc, char* argv[]) {
 
         QCommandLineOption smokeOpt("smoke-test", "Run automated smoke test and exit.");
         QCommandLineOption sampleOpt("load-sample", "Load built-in sample index (0|1|2).", "index");
+        QCommandLineOption uiModeOpt("ui-mode", "Override startup UI mode without persisting (classic|modern).", "mode");
+        QCommandLineOption themeOpt("theme", "Override startup theme without persisting (dark|light).", "theme");
+        QCommandLineOption classicShotOpt("classic-screenshot", "Save Classic PDS UI screenshot PNG and exit.", "path");
+        QCommandLineOption modernShotOpt("modern-screenshot", "Save Modern Ribbon UI screenshot PNG and exit.", "path");
+        QCommandLineOption prefShotOpt("preferences-screenshot", "Save PreferencesDialog screenshot PNG and exit.", "path");
         QCommandLineOption shotOpt("screenshot", "Save MainWindow screenshot PNG and exit.", "path");
         QCommandLineOption nestShotOpt("nesting-screenshot", "Save NestingDialog screenshot PNG and exit.", "path");
         QCommandLineOption f5ShotOpt("f5-screenshot", "Save F5 inner/outer seam screenshot PNG and exit.", "path");
@@ -91,6 +96,11 @@ int main(int argc, char* argv[]) {
         QCommandLineOption r7DrawerOpt("r7-drawer-screenshot", "Save Round 7 expanded right drawer + animated QMenu PNG and exit.", "path");
         parser.addOption(smokeOpt);
         parser.addOption(sampleOpt);
+        parser.addOption(uiModeOpt);
+        parser.addOption(themeOpt);
+        parser.addOption(classicShotOpt);
+        parser.addOption(modernShotOpt);
+        parser.addOption(prefShotOpt);
         parser.addOption(shotOpt);
         parser.addOption(nestShotOpt);
         parser.addOption(f5ShotOpt);
@@ -105,6 +115,9 @@ int main(int argc, char* argv[]) {
         parser.process(app);
 
         const bool isSmoke = parser.isSet(smokeOpt);
+        const bool isClassicShot = parser.isSet(classicShotOpt);
+        const bool isModernShot = parser.isSet(modernShotOpt);
+        const bool isPrefShot = parser.isSet(prefShotOpt);
         const bool isShot = parser.isSet(shotOpt);
         const bool isNestShot = parser.isSet(nestShotOpt);
         const bool isF5Shot = parser.isSet(f5ShotOpt);
@@ -116,17 +129,29 @@ int main(int argc, char* argv[]) {
         const bool isCatia = parser.isSet(catiaOpt);
         const bool isIntF5 = parser.isSet(intF5Opt);
         const bool isR7Drawer = parser.isSet(r7DrawerOpt);
-        ensureConsoleIfHeadlessFlag(isSmoke || isShot || isNestShot || isF5Shot || isWalkShot || isZoomSeam || isCtrlW || isToolbox || isBizDiff || isCatia || isIntF5 || isR7Drawer);
+        const bool isAnyHeadless = isSmoke || isClassicShot || isModernShot || isPrefShot ||
+                                   isShot || isNestShot || isF5Shot || isWalkShot || isZoomSeam ||
+                                   isCtrlW || isToolbox || isBizDiff || isCatia || isIntF5 || isR7Drawer;
+        ensureConsoleIfHeadlessFlag(isAnyHeadless);
 
         pds::ui::MainWindow win;
         FileOpenFilter fileOpenFilter(&win, &app);
         app.installEventFilter(&fileOpenFilter);
 
+        if (parser.isSet(themeOpt)) {
+            const QString tv = parser.value(themeOpt).trimmed().toLower();
+            if (tv == "light") win.setDarkTheme(false, false);
+            else if (tv == "dark") win.setDarkTheme(true, false);
+        }
+        if (parser.isSet(uiModeOpt)) {
+            const QString mv = parser.value(uiModeOpt).trimmed().toLower();
+            if (mv == "modern") win.setUiMode(pds::ui::UiMode::Modern, false);
+            else if (mv == "classic") win.setUiMode(pds::ui::UiMode::ClassicPds, false);
+        }
+
         const QStringList positional = parser.positionalArguments();
         const bool hasPositionalFile = !positional.isEmpty() && QFileInfo::exists(positional.first());
-        if (hasPositionalFile && !isSmoke && !isShot && !isNestShot && !isF5Shot &&
-            !isWalkShot && !isZoomSeam && !isCtrlW && !isToolbox && !isBizDiff &&
-            !isCatia && !isIntF5 && !isR7Drawer) {
+        if (hasPositionalFile && !isAnyHeadless) {
             win.openProject(positional.first());
         } else {
             int sampleIdx = 1;
@@ -146,6 +171,24 @@ int main(int argc, char* argv[]) {
             win.canvas()->fitAll();
             app.processEvents();
             return 0;
+        }
+
+        if (isClassicShot) {
+            const QString path = parser.value(classicShotOpt);
+            const bool ok = win.saveClassicUiScreenshot(path);
+            return ok ? 0 : 14;
+        }
+
+        if (isModernShot) {
+            const QString path = parser.value(modernShotOpt);
+            const bool ok = win.saveModernUiScreenshot(path);
+            return ok ? 0 : 15;
+        }
+
+        if (isPrefShot) {
+            const QString path = parser.value(prefShotOpt);
+            const bool ok = win.savePreferencesScreenshot(path);
+            return ok ? 0 : 16;
         }
 
         if (isShot) {

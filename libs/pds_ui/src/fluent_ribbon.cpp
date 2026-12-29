@@ -76,6 +76,7 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
             makeLargeToolBtn(QStringLiteral("弧线切换"), "toggle_curve", "toggle_curve", ToolId::ToggleCurve),
             makeLargeToolBtn(QStringLiteral("弧形"), "arc", "arc_tool", ToolId::ArcTool),
             makeLargeToolBtn(QStringLiteral("圆角"), "round_corner", "round_corner", ToolId::RoundCorner),
+            makeLargeToolBtn(QStringLiteral("切角"), "chamfer", "chamfer_corner", ToolId::ChamferCorner),
             makeLargeActionBtn(QStringLiteral("清多余点"), "cleanup", "cleanup_points", "cleanup_points")
         }));
         hl->addWidget(makeSeparator());
@@ -83,7 +84,9 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
             makeLargeToolBtn(QStringLiteral("比例移动"), "move_prop", "move_proportional", ToolId::MoveProportional),
             makeLargeToolBtn(QStringLiteral("平行移动"), "move_parallel", "move_parallel", ToolId::MoveParallel),
             makeLargeToolBtn(QStringLiteral("沿线滑动"), "slide_point", "slide_point", ToolId::SlidePoint),
-            makeLargeToolBtn(QStringLiteral("对齐点"), "align_points", "align_points", ToolId::AlignPoints)
+            makeLargeToolBtn(QStringLiteral("子段移动"), "subsegment", "subsegment_move", ToolId::SubsegmentMove),
+            makeLargeToolBtn(QStringLiteral("对齐点"), "align_points", "align_points", ToolId::AlignPoints),
+            makeLargeToolBtn(QStringLiteral("沿线对齐"), "align_line", "align_by_line", ToolId::AlignByLine)
         }));
         hl->addStretch(1);
         registerTab(QStringLiteral("点与曲线"), page);
@@ -98,19 +101,22 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
         hl->addWidget(makeGroup(QStringLiteral("外轮廓与内部缝份"), {
             makeLargeToolBtn(QStringLiteral("加改缝份"), "seam", "seam_allowance", ToolId::SeamAllowance),
             makeLargeActionBtn(QStringLiteral("基本缝份"), "seam", "basic_seam_dlg", "basic_seam_dlg"),
+            makeLargeActionBtn(QStringLiteral("13种缝角"), "seam_corner", "seam_corner", "seam_corner_dlg"),
+            makeLargeToolBtn(QStringLiteral("匹配缝份"), "match_seam", "match_seam", ToolId::MatchSeam),
             makeLargeToolBtn(QStringLiteral("移除缝份"), "remove_seam", "remove_seam", ToolId::RemoveSeam, false),
             makeLargeActionBtn(QStringLiteral("F5内外缝"), "toggle_sew_cut", "toggle_sew_cut_f5", "toggle_sew_cut_f5"),
             makeLargeActionBtn(QStringLiteral("内部F5"), "internal_seam", "toggle_internal_seam_f5", "toggle_internal_seam_f5"),
             makeLargeActionBtn(QStringLiteral("交换净毛"), "swap_sew_cut", "swap_sew_cut", "swap_sew_cut"),
-            makeLargeActionBtn(QStringLiteral("全转毛样"), "seam", "convert_all_cut_f5", "convert_all_cut_f5"),
             showSeamBtn
         }));
         hl->addWidget(makeSeparator());
         hl->addWidget(makeGroup(QStringLiteral("刀口与钻孔"), {
             makeLargeToolBtn(QStringLiteral("加刀口"), "notch", "add_notch", ToolId::AddNotch),
             makeLargeToolBtn(QStringLiteral("点上刀口"), "notch_point", "add_notch_on_point", ToolId::AddNotchOnPoint),
+            makeLargeToolBtn(QStringLiteral("均布刀口"), "notch_along", "notch_along_seg", ToolId::NotchAlongSeg),
             makeLargeActionBtn(QStringLiteral("剪口设置"), "notch", "notch_settings", "notch_settings"),
-            makeLargeToolBtn(QStringLiteral("钻孔钮位"), "drill", "drill_hole", ToolId::DrillHole)
+            makeLargeToolBtn(QStringLiteral("钻孔钮位"), "drill", "drill_hole", ToolId::DrillHole),
+            makeLargeToolBtn(QStringLiteral("均布钮位"), "button_along", "button_along_seg", ToolId::ButtonAlongSeg)
         }));
         hl->addStretch(1);
         registerTab(QStringLiteral("缝份与工艺"), page);
@@ -124,6 +130,7 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
             makeLargeToolBtn(QStringLiteral("内部线"), "internal_line", "internal_line", ToolId::InternalLine),
             makeLargeToolBtn(QStringLiteral("平行内部"), "parallel_internal", "parallel_internal", ToolId::ParallelInternal),
             makeLargeToolBtn(QStringLiteral("延伸内部"), "extend_internal", "extend_internal", ToolId::ExtendInternal),
+            makeLargeToolBtn(QStringLiteral("修剪内部"), "trim_internal", "trim_internal", ToolId::TrimInternal),
             makeLargeToolBtn(QStringLiteral("内部圆"), "internal_circle", "internal_circle", ToolId::InternalCircle),
             makeLargeToolBtn(QStringLiteral("内部文字"), "text", "text_tool", ToolId::TextTool),
             makeLargeToolBtn(QStringLiteral("转缝份"), "internal_seam", "convert_internal_to_seam", ToolId::ConvertInternalToSeam)
@@ -131,9 +138,10 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
         hl->addWidget(makeSeparator());
         hl->addWidget(makeGroup(QStringLiteral("死褶与生褶"), {
             makeLargeToolBtn(QStringLiteral("省道"), "dart", "dart_tool", ToolId::DartTool),
-            makeLargeToolBtn(QStringLiteral("关死褶"), "dart", "close_dart", ToolId::CloseDart),
+            makeLargeToolBtn(QStringLiteral("枢轴转省"), "dart_pivot", "dart_pivot", ToolId::DartPivot),
+            makeLargeActionBtn(QStringLiteral("省道参数"), "dart_multi", "dart_multi", "dart_param_dlg"),
             makeLargeToolBtn(QStringLiteral("生褶/工褶"), "pleat", "create_pleat", ToolId::CreatePleat),
-            makeLargeToolBtn(QStringLiteral("生褶线"), "pleat", "pleat_line", ToolId::PleatLine),
+            makeLargeToolBtn(QStringLiteral("开/闭褶"), "pleat_toggle", "pleat_toggle", ToolId::PleatToggle),
             makeLargeToolBtn(QStringLiteral("加容位"), "fullness", "add_fullness", ToolId::AddFullness)
         }));
         hl->addWidget(makeSeparator());
@@ -141,9 +149,10 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
             makeLargeToolBtn(QStringLiteral("剪开"), "cut", "cut_piece", ToolId::CutPiece),
             makeLargeToolBtn(QStringLiteral("沿线剪开"), "cut_internal", "cut_by_internal", ToolId::CutByInternal),
             makeLargeToolBtn(QStringLiteral("合并"), "join", "join_pieces", ToolId::JoinPieces),
-            makeLargeToolBtn(QStringLiteral("描绘建片"), "build_piece", "build_piece", ToolId::BuildPiece),
+            makeLargeToolBtn(QStringLiteral("描绘建片"), "trace_piece", "trace_piece", ToolId::TracePiece),
+            makeLargeToolBtn(QStringLiteral("对折"), "fold_piece", "fold_piece", ToolId::FoldPiece),
             makeLargeActionBtn(QStringLiteral("矩形片"), "rect_piece", "new_rect_piece", "new_rect_piece"),
-            makeLargeActionBtn(QStringLiteral("圆形片"), "circle_piece", "new_circle_piece", "new_circle_piece")
+            makeLargeActionBtn(QStringLiteral("原型建片"), "polygon_piece", "new_polygon_piece", "new_polygon_piece")
         }));
         hl->addStretch(1);
         registerTab(QStringLiteral("裁片与省道"), page);
@@ -159,6 +168,8 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
             makeLargeActionBtn(QStringLiteral("顺旋15°"), "redo", "rotate_piece", "rotate_cw_step"),
             makeLargeActionBtn(QStringLiteral("水平翻转"), "flip_h", "flip_h", "flip_h"),
             makeLargeActionBtn(QStringLiteral("垂直翻转"), "flip_v", "flip_v", "flip_v"),
+            makeLargeActionBtn(QStringLiteral("缩水缩放"), "scale_piece", "scale_piece", "scale_piece_dlg"),
+            makeLargeActionBtn(QStringLiteral("锁定裁片"), "lock_piece", "toggle_lock_piece", "toggle_lock_piece"),
             makeLargeActionBtn(QStringLiteral("复原位置"), "restore_pos", "restore_piece_pos", "restore_piece_pos")
         }));
         hl->addWidget(makeSeparator());
@@ -183,20 +194,26 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
     {
         QWidget* page = makeTabPage();
         auto* hl = qobject_cast<QHBoxLayout*>(page->layout());
-        hl->addWidget(makeGroup(QStringLiteral("尺寸测量"), {
+        hl->addWidget(makeGroup(QStringLiteral("尺寸测量与POM"), {
             makeLargeToolBtn(QStringLiteral("距离测量"), "measure", "measure_distance", ToolId::MeasureDistance),
+            makeLargeToolBtn(QStringLiteral("精确段长"), "segment_length", "segment_length", ToolId::SegmentLength),
             makeLargeToolBtn(QStringLiteral("长度比对"), "compare", "compare_segments", ToolId::CompareSegments),
+            makeLargeActionBtn(QStringLiteral("POM测点"), "pom_table", "panel_pom", "panel_pom"),
             makeLargeActionBtn(QStringLiteral("显示边长"), "lengths", "toggle_lengths", "toggle_lengths", true)
         }));
         hl->addWidget(makeSeparator());
         hl->addWidget(makeGroup(QStringLiteral("缝合步行"), {
             makeLargeToolBtn(QStringLiteral("拼合走边"), "walk", "walk_piece", ToolId::WalkPiece),
+            makeLargeToolBtn(QStringLiteral("多段步行"), "walk_segments", "walk_segments", ToolId::WalkSegments),
             makeLargeActionBtn(QStringLiteral("步行选项"), "walk_dir", "walk_options_ctrl_w", "walk_options_ctrl_w"),
-            makeLargeActionBtn(QStringLiteral("切换方向"), "walk_dir", "walk_direction", "walk_direction"),
             makeLargeActionBtn(QStringLiteral("走边眼刀"), "notch", "walk_notch_f12", "walk_notch_f12")
         }));
         hl->addWidget(makeSeparator());
-        hl->addWidget(makeGroup(QStringLiteral("版本比对"), {
+        hl->addWidget(makeGroup(QStringLiteral("约束与比对"), {
+            makeLargeToolBtn(QStringLiteral("等长约束"), "equal_segments", "equal_segments", ToolId::EqualSegments),
+            makeLargeToolBtn(QStringLiteral("点连接"), "point_connection", "point_connection", ToolId::PointConnection),
+            makeLargeActionBtn(QStringLiteral("约束面板"), "constraint_panel", "panel_constraints", "panel_constraints"),
+            makeLargeToolBtn(QStringLiteral("痕迹线"), "track_line", "track_line", ToolId::TrackLineTool),
             makeLargeActionBtn(QStringLiteral("原版对比"), "diff", "toggle_diff", "toggle_diff", true)
         }));
         hl->addStretch(1);
@@ -207,13 +224,18 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
     {
         QWidget* page = makeTabPage();
         auto* hl = qobject_cast<QHBoxLayout*>(page->layout());
-        hl->addWidget(makeGroup(QStringLiteral("多面料自动排料"), {
-            makeLargeActionBtn(QStringLiteral("自动排料与导出"), "nesting", "open_nesting", "open_nesting")
+        hl->addWidget(makeGroup(QStringLiteral("多面料排料与批处理"), {
+            makeLargeActionBtn(QStringLiteral("自动排料"), "nesting", "open_nesting", "open_nesting"),
+            makeLargeActionBtn(QStringLiteral("批处理.btf"), "batch_run", "open_batch_runner", "open_batch_runner")
         }));
         hl->addWidget(makeSeparator());
-        hl->addWidget(makeGroup(QStringLiteral("快捷输出"), {
+        hl->addWidget(makeGroup(QStringLiteral("工业矢量与工艺单导出"), {
             makeLargeActionBtn(QStringLiteral("导出DXF"), "export_dxf", "export_dxf", "export_dxf"),
-            makeLargeActionBtn(QStringLiteral("导出PLT"), "export_plt", "export_plt", "export_plt")
+            makeLargeActionBtn(QStringLiteral("导出PLT"), "export_plt", "export_plt", "export_plt"),
+            makeLargeActionBtn(QStringLiteral("导出SVG"), "export_svg", "export_svg", "export_svg"),
+            makeLargeActionBtn(QStringLiteral("导出PDF"), "export_pdf", "export_pdf", "export_pdf"),
+            makeLargeActionBtn(QStringLiteral("工艺单PDF"), "export_pdf", "export_pdf", "export_techpack_pdf"),
+            makeLargeActionBtn(QStringLiteral("导出CSV"), "export_csv", "export_csv", "export_csv")
         }));
         hl->addStretch(1);
         registerTab(QStringLiteral("排版与导出"), page);
@@ -245,24 +267,26 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
 
         auto* cursorHintBtn = makeLargeActionBtn(QStringLiteral("鼠标旁说明"), "cursor_hint", "cursor_hint_toggle", "cursor_hint_toggle", true);
         cursorHintBtn->setChecked(true);
-        hl->addWidget(makeGroup(QStringLiteral("交互与颜色"), {
+        hl->addWidget(makeGroup(QStringLiteral("交互与设置"), {
             cursorHintBtn,
+            makeLargeActionBtn(QStringLiteral("首选项(\\)"), "preferences", "open_preferences", "open_preferences"),
+            makeLargeActionBtn(QStringLiteral("视图F10"), "view_filter_f10", "panel_view_f10", "panel_view_f10"),
+            makeLargeActionBtn(QStringLiteral("裁片总表"), "piece_table", "panel_piece_table", "panel_piece_table"),
             makeLargeActionBtn(QStringLiteral("面料颜色"), "palette", "fabric_color_mgr", "fabric_color_mgr"),
-            makeLargeActionBtn(QStringLiteral("线型与线宽"), "line_style", "line_style_settings", "line_style_settings"),
-            makeLargeActionBtn(QStringLiteral("剪口设置"), "notch", "notch_settings", "notch_settings"),
-            makeLargeActionBtn(QStringLiteral("内部F5"), "internal_seam", "toggle_internal_seam_f5", "toggle_internal_seam_f5")
+            makeLargeActionBtn(QStringLiteral("线型线宽"), "line_style", "line_style_settings", "line_style_settings")
         }));
         hl->addWidget(makeSeparator());
 
         auto* darkBtn = makeLargeActionBtn(QStringLiteral("护眼深色"), "theme_dark", "theme_dark", "theme_dark", true);
         auto* lightBtn = makeLargeActionBtn(QStringLiteral("浅色主题"), "theme_light", "theme_light", "theme_light", true);
+        auto* switchClassicBtn = makeLargeActionBtn(QStringLiteral("经典PDS"), "ui_classic", "ui_switch_classic", "switch_ui_classic");
         darkBtn->setChecked(true);
 #ifdef Q_OS_MACOS
         auto* glassBtn = makeLargeActionBtn(QStringLiteral("磨砂增强"), "toolbar_layout", "theme_dark", "toggle_glass_clarity", true);
         glassBtn->setChecked(false);
-        hl->addWidget(makeGroup(QStringLiteral("界面主题与液态玻璃"), {darkBtn, lightBtn, glassBtn}));
+        hl->addWidget(makeGroup(QStringLiteral("双 UI 与主题"), {switchClassicBtn, darkBtn, lightBtn, glassBtn}));
 #else
-        hl->addWidget(makeGroup(QStringLiteral("界面主题"), {darkBtn, lightBtn}));
+        hl->addWidget(makeGroup(QStringLiteral("双 UI 与主题"), {switchClassicBtn, darkBtn, lightBtn}));
 #endif
         hl->addStretch(1);
         registerTab(QStringLiteral("视图与设置"), page);
@@ -361,7 +385,25 @@ QWidget* FluentRibbon::buildUnifiedTitleBar() {
     // Draggable blank spacer (HTCAPTION)
     lay->addStretch(1);
 
-    // Right-side compact quick actions + collapse chevron
+    // Right-side prominent Dual-UI Switch button + Preferences (\) + quick actions + collapse chevron
+    auto* switchClassicHdr = new QToolButton(headerBar_);
+    switchClassicHdr->setText(QStringLiteral("切换经典 PDS"));
+    switchClassicHdr->setIcon(FluentTheme::makeSvgIcon("ui_classic", dark_ ? "#E6EAF0" : "#FFFFFF", 14));
+    switchClassicHdr->setIconSize(QSize(14, 14));
+    switchClassicHdr->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    switchClassicHdr->setProperty("uiSwitchBtn", true);
+    switchClassicHdr->setFixedHeight(24);
+    RichTooltipManager::instance().attach(switchClassicHdr, "ui_switch_classic");
+    connect(switchClassicHdr, &QToolButton::clicked, this, [this]() {
+        emit actionTriggered(QStringLiteral("switch_ui_classic"));
+    });
+    lay->addWidget(switchClassicHdr);
+    iconRefs_.push_back({switchClassicHdr, "ui_classic", 14, true});
+    actionButtons_.insert(QStringLiteral("switch_ui_classic_hdr"), switchClassicHdr);
+    lay->addSpacing(4);
+
+    auto* quickPref = addQat("preferences", QStringLiteral("首选项 (\\)"), "open_preferences", "open_preferences");
+    quickPref->setFixedSize(26, 24);
     auto* quickColors = addQat("palette", QStringLiteral("面料色"), "fabric_color_mgr", "fabric_color_mgr");
     quickColors->setFixedSize(26, 24);
     auto* quickNest = addQat("nesting", QStringLiteral("排料"), "open_nesting", "open_nesting");

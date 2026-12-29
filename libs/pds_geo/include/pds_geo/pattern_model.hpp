@@ -2,6 +2,7 @@
 
 #include "pds_geo/geo_export.hpp"
 #include "pds_geo/geo_types.hpp"
+#include "pds_geo/geo_tier2_types.hpp"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -9,10 +10,72 @@
 namespace pds::geo {
 
 enum class CornerType : int {
-    Miter = 0,
-    Step = 1,
-    Square = 2,
-    NotchExtend = 3
+    Miter = 0,         // 尖角延长相交（默认）
+    Step = 1,          // 阶梯角（不等缝份直角过渡）
+    Square = 2,        // 平切方角（Bevel/Square）
+    NotchExtend = 3,   // 延长带刀口
+    DoubleMiter = 4,   // 双斜切角（钝化长尖角）
+    FoldedHem = 5,     // 折边反射角（下摆/袖口折边反折贴合侧缝）
+    MirrorCorner = 6,  // 镜像角（对称沿邻边镜像）
+    CutSeamAngle = 7,  // 裁剪缝角（按设定角剪齐）
+    Slanted = 8,       // 斜切过渡角（不等宽斜坡连接）
+    TurnedBack = 9,    // 回折止口角（门襟/开衩回折）
+    Envelope = 10,     // 信封包角（45° 折叠包边角）
+    MitredNotch = 11,  // 尖角+角尖V剪口标记
+    ChamferBevel = 12  // 定长倒角平切
+};
+
+enum class DartFoldDir : int {
+    TowardsLeg1 = 0,   // 向第一腿折倒（顺时针侧）
+    TowardsLeg2 = 1,   // 向第二腿折倒（逆时针侧）
+    CenterBalanced = 2 // 中分居中省帽
+};
+
+struct DartSpec {
+    EntityId id = kInvalidId;
+    std::string name;
+    Vec2 apexLocal;               // 省尖坐标
+    EntityId leg1PointId = kInvalidId; // 外轮廓第一省口点
+    EntityId leg2PointId = kInvalidId; // 外轮廓第二省口点
+    EntityId capPointId = kInvalidId;  // 省帽折角顶点（若轮廓已生成省帽）
+    EntityId internalId = kInvalidId;  // 关联内部折线/省线 ID
+    EntityId drillId = kInvalidId;     // 省尖止口钻孔 ID
+    DartFoldDir foldDir = DartFoldDir::TowardsLeg1;
+    double widthMm = 24.0;
+    double depthMm = 90.0;
+    bool isClosed = false;        // 是否处于临时收省闭合态
+    bool hasCap = true;           // 是否已生成真实省帽轮廓
+};
+
+enum class PleatKind : int {
+    Knife = 0,        // 刀褶（单向褶）
+    Box = 1,          // 工字褶（对外双折）
+    InvertedBox = 2,  // 反工字褶/暗褶（对内双折）
+    Variable = 3      // 变量褶（上下开口褶深不同）
+};
+
+struct PleatSpec {
+    EntityId id = kInvalidId;
+    std::string name;
+    PleatKind kind = PleatKind::Knife;
+    int anchorSegIdx = 0;         // 主开口边索引
+    double anchorT = 0.5;         // 沿边参数
+    Vec2 topAnchorLocal;          // 上口中心
+    Vec2 bottomAnchorLocal;       // 下口中心
+    double topDepthMm = 20.0;     // 上口单折深（变量褶上口）
+    double bottomDepthMm = 20.0;  // 下口单折深（变量褶下口，普通褶等于 topDepthMm）
+    bool foldRight = true;        // 刀褶倒向
+    bool isOpen = true;           // true=展开态(含褶量与褶帽), false=闭合预览态
+    std::vector<EntityId> capPointIds;    // 轮廓上的褶帽顶点 ID
+    std::vector<EntityId> internalIds;    // 关联折痕线/关闭标记内部线 ID
+    std::vector<EntityId> notchIds;       // 关联褶位刀口 ID
+};
+
+struct TrackLineSnapshot {
+    EntityId id = kInvalidId;
+    std::string label;
+    std::vector<Vec2> localPolyline;
+    bool closed = true;
 };
 
 enum class NotchType : int {
@@ -113,6 +176,15 @@ struct Piece {
     Grainline grainline;
     std::vector<TextAnnotation> texts;
     Transform2D transform;
+
+    // Tier 2 工艺拓扑与双缓冲字段（均有安全默认值）
+    std::vector<DartSpec> darts;
+    std::vector<PleatSpec> pleats;
+    std::vector<TrackLineSnapshot> trackLines;
+    bool inWorkspace = true;                 // M24: 是否当前显示在 2D 工作区
+    EntityId librarySourceId = kInvalidId;   // M24: 关联纸样库母片 ID（0=已分离/独立）
+    double seamCornerParamMm = 0.0;          // 折边/倒角辅助参数
+    std::string notes;                       // 裁片工艺备注
 };
 
 struct Guideline {
@@ -129,6 +201,16 @@ struct PatternDocument {
     std::vector<Guideline> guidelines;
     std::unordered_map<std::string, std::string> fabricColors; // fabricType -> "#RRGGBB"
     uint64_t nextId = 1;
+
+    // M05 跨片约束
+    std::vector<EqualSegmentConstraint> equalConstraints;
+    std::vector<PointConnectionConstraint> pointConnections;
+    // M24 纸样库与固定位置书签
+    std::vector<Piece> libraryPieces;
+    std::vector<WorkspacePlacementBookmark> savedPlacements;
+    // M27 长度比对分组与单码 POM 测量表
+    std::vector<CompareLengthGroup> compareGroups;
+    std::vector<PomMeasurementItem> pomItems;
 
     EntityId allocId() { return nextId++; }
     PDS_GEO_API Piece* findPiece(EntityId id);

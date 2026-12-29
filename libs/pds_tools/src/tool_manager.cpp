@@ -1,7 +1,9 @@
 #include "pds_tools/tool_manager.hpp"
+#include "pds_geo/geo_constraints.hpp"
 #include "pds_geo/geo_math.hpp"
 #include "pds_geo/geo_ops.hpp"
 #include "pds_geo/geo_seam.hpp"
+#include "pds_geo/geo_workspace.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -15,23 +17,6 @@ namespace pds::tools {
 namespace {
 
 using namespace pds::geo;
-
-std::string normalizeShortcut(std::string s) {
-    // Strip spaces and lowercase
-    std::string out;
-    out.reserve(s.size());
-    for (char ch : s) {
-        if (!std::isspace(static_cast<unsigned char>(ch))) {
-            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-        }
-    }
-    if (out == "delete") return "del";
-    if (out == "backspace") return "del";
-    if (out == "escape") return "esc";
-    if (out == "return") return "enter";
-    if (out == "control+m") return "ctrl+m";
-    return out;
-}
 
 std::string formatMm(double v) {
     char buf[64];
@@ -280,6 +265,64 @@ void ToolManager::updateHoverPreview(Vec2 worldPos, double hitRadiusMm) {
         return;
     }
 
+    if (activeTool_ == ToolId::SeamCornerTool || activeTool_ == ToolId::ChamferCorner ||
+        activeTool_ == ToolId::PointConnection || activeTool_ == ToolId::SubsegmentMove) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4,
+                                    FilterPoint | FilterCurvePoint | FilterCornerPoint);
+        if (hit.kind != HitKind::Point) return;
+        const auto* pc = findPiecePtr(doc, hit.pieceId);
+        if (!pc || hit.index < 0 || hit.index >= static_cast<int>(pc->boundary.size())) return;
+        preview_.hasHover = true;
+        preview_.hoverKind = HitKind::Point;
+        preview_.hoverPieceId = pc->id;
+        preview_.hoverEntityId = hit.entityId;
+        preview_.hoverSegIdx = hit.index;
+        preview_.hoverPosWorld = hit.posWorld;
+        if (activeTool_ == ToolId::SeamCornerTool) {
+            preview_.hoverLabel = std::string("缝角点 · 当前: ") + cornerTypeNameZh(pc->boundary[hit.index].cornerType);
+        } else if (activeTool_ == ToolId::ChamferCorner) {
+            preview_.hoverLabel = "切角顶点 (距离 " + formatOne(defaultChamferDistMm) + " mm)";
+        } else if (activeTool_ == ToolId::PointConnection) {
+            preview_.hoverLabel = (pendingConnPieceA_ == kInvalidId) ? "连接点 A" : "连接点 B";
+        } else {
+            preview_.hoverLabel = (subsegStartIdx_ < 0) ? "子段起点" : ((subsegEndIdx_ < 0) ? "子段终点" : "拖动移动子段");
+        }
+        return;
+    }
+
+    if (activeTool_ == ToolId::SelectSegment || activeTool_ == ToolId::TracePiece ||
+        activeTool_ == ToolId::EqualSegments || activeTool_ == ToolId::SegmentLength ||
+        activeTool_ == ToolId::MatchSeam || activeTool_ == ToolId::NotchAlongSeg ||
+        activeTool_ == ToolId::ButtonAlongSeg || activeTool_ == ToolId::DartMulti ||
+        activeTool_ == ToolId::PleatMulti || activeTool_ == ToolId::WalkSegments) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, FilterSegment);
+        if (hit.kind != HitKind::Segment) return;
+        const auto* pc = findPiecePtr(doc, hit.pieceId);
+        if (!pc || pc->boundary.size() < 2) return;
+        preview_.hasHover = true;
+        preview_.hoverKind = HitKind::Segment;
+        preview_.hoverPieceId = pc->id;
+        preview_.hoverEntityId = pc->id;
+        preview_.hoverSegIdx = hit.index;
+        preview_.hoverPosWorld = hit.posWorld;
+        preview_.hoverLabel = "边长 " + formatOne(segmentArcLength(*pc, hit.index)) + " mm";
+        return;
+    }
+
+    if (activeTool_ == ToolId::SelectInternal || activeTool_ == ToolId::TrimInternal) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4,
+                                    FilterInternal | FilterDart | FilterNotch | FilterDrillHole | FilterText | FilterGrainline);
+        if (hit.kind == HitKind::None) return;
+        preview_.hasHover = true;
+        preview_.hoverKind = hit.kind;
+        preview_.hoverPieceId = hit.pieceId;
+        preview_.hoverEntityId = hit.entityId;
+        preview_.hoverSegIdx = hit.index;
+        preview_.hoverPosWorld = hit.posWorld;
+        preview_.hoverLabel = (activeTool_ == ToolId::TrimInternal) ? "修剪内部线" : "内部图元";
+        return;
+    }
+
     uint32_t mask = (activeTool_ == ToolId::Select) ? filter_.mask()
                   : (FilterPoint | FilterCurvePoint | FilterCornerPoint | FilterNotch | FilterSegment | FilterPiece);
     auto hit = spatial_.hitTest(doc, worldPos, r, mask);
@@ -334,6 +377,53 @@ void ToolManager::clearWalkState() {
     walkOpts_.movingNextPtMm = 0.0;
     walkOpts_.statPrevPtMm = 0.0;
     walkOpts_.statNextPtMm = 0.0;
+}
+
+void ToolManager::clearTier2PendingState() {
+    pendingMatchSeamPieceId_ = kInvalidId;
+    pendingMatchSeamSegIdx_ = -1;
+    pendingPivotDartPieceId_ = kInvalidId;
+    pendingPivotDartId_ = kInvalidId;
+    pendingTraceChain_.clear();
+    multiWalkMoveChain_.clear();
+    multiWalkStatChain_.clear();
+    multiWalkArcMm_ = 0.0;
+    multiWalkPhase_ = 0;
+    pendingConstraintSegs_.clear();
+    pendingConnPieceA_ = kInvalidId;
+    pendingConnPtA_ = kInvalidId;
+    subsegPieceId_ = kInvalidId;
+    subsegStartIdx_ = -1;
+    subsegEndIdx_ = -1;
+}
+
+void ToolManager::updateMultiWalkPreview() {
+    if (multiWalkStatChain_.empty() || multiWalkMoveChain_.empty()) {
+        preview_.hasWalkGhost = false;
+        preview_.walkTrailStationary.clear();
+        preview_.walkTrailWalking.clear();
+        preview_.walkHudText.clear();
+        return;
+    }
+    const auto& doc = history_.document();
+    auto res = computeMultiSegmentWalkPose(doc, multiWalkStatChain_, multiWalkMoveChain_,
+                                           multiWalkArcMm_, walkClockwise_,
+                                           walkOpts_.ratioMoving, walkOpts_.ratioStationary, true);
+    if (!res.valid) return;
+    preview_.hasWalkGhost = true;
+    preview_.walkShowRedX = (std::fabs(multiWalkArcMm_) > 1e-4);
+    preview_.walkPieceId = res.activeWalkingPieceId;
+    preview_.walkTransform = res.activeWalkingTransform;
+    preview_.walkContactWorld = res.contactPointWorld;
+    preview_.walkTrailStationary = res.stationaryChainWorld;
+    preview_.walkTrailWalking = res.walkingChainWorld;
+    char buf[224];
+    std::snprintf(buf, sizeof(buf),
+                  "多段步行 %.1f mm | 固定链 %.1f / 移动链 %.1f mm (差 %+.1f mm / %+.1f%%)",
+                  res.walkedArcMm, res.stationaryTotalMm, res.walkingTotalMm,
+                  res.diffMm, res.easePercent);
+    preview_.walkHudText = buf;
+    setStatus(std::string(buf) + " · 单击固定链继续步行，右键结束");
 }
 
 void ToolManager::cancelCurrentWalkPair() {
@@ -649,6 +739,7 @@ void ToolManager::setActiveTool(ToolId tool) {
     pendingDartId_ = kInvalidId;
     seamRangePieceId_ = kInvalidId;
     seamRangeSegA_ = -1;
+    clearTier2PendingState();
 
     preview_.hasMarquee = false;
     preview_.hasRubberBand = false;
@@ -659,7 +750,7 @@ void ToolManager::setActiveTool(ToolId tool) {
     if (tool != ToolId::MeasureDistance) {
         preview_.hasMeasureLine = false;
     }
-    if (tool != ToolId::WalkPiece) {
+    if (tool != ToolId::WalkPiece && tool != ToolId::WalkSegments) {
         clearWalkState();
     }
 
@@ -685,6 +776,7 @@ void ToolManager::escapeToSelect() {
     pendingDartId_ = kInvalidId;
     seamRangePieceId_ = kInvalidId;
     seamRangeSegA_ = -1;
+    clearTier2PendingState();
     preview_.hasMarquee = false;
     preview_.hasRubberBand = false;
     preview_.rubberPoints.clear();
@@ -794,8 +886,16 @@ bool ToolManager::onMousePress(Vec2 worldPos, double hitRadiusMm, bool shiftDown
                 selection_.points.insert(pref);
             }
 
-            // Start drag-coalesced multi-point move
+            // Start drag-coalesced multi-point move (respect locked pieces)
+            if (const auto* hitPc = findPiecePtr(doc, hit.pieceId); hitPc && hitPc->locked) {
+                setStatus("该裁片已锁定 (按 F3 解锁)，无法移动控制点。");
+                return true;
+            }
             auto affected = targetPieceIdsForSelection(selection_, doc);
+            affected.erase(std::remove_if(affected.begin(), affected.end(), [&](EntityId pid) {
+                const auto* p = findPiecePtr(doc, pid);
+                return !p || p->locked;
+            }), affected.end());
             if (!affected.empty()) {
                 history_.beginCoalesce("move_pts", "move_point",
                                        selection_.points.size() > 1 ? "批量移动控制点" : "移动控制点",
@@ -832,8 +932,20 @@ bool ToolManager::onMousePress(Vec2 worldPos, double hitRadiusMm, bool shiftDown
             }
 
             if (activeTool_ == ToolId::Select && (hit.kind == HitKind::Piece || hit.kind == HitKind::Grainline) && !ctrlDown) {
-                std::vector<EntityId> moveIds(selection_.pieceIds.begin(), selection_.pieceIds.end());
-                if (moveIds.empty()) moveIds.push_back(hit.pieceId);
+                std::vector<EntityId> moveIds;
+                for (EntityId pid : selection_.pieceIds) {
+                    if (const auto* p = findPiecePtr(doc, pid); p && !p->locked) {
+                        moveIds.push_back(pid);
+                    }
+                }
+                if (moveIds.empty()) {
+                    if (const auto* p = findPiecePtr(doc, hit.pieceId); p && !p->locked) {
+                        moveIds.push_back(hit.pieceId);
+                    } else {
+                        setStatus("裁片已锁定 (按 F3 解锁)，无法拖动平移。");
+                        return true;
+                    }
+                }
                 history_.beginCoalesce("move_piece", "select", "移动裁片", moveIds);
                 dragging_ = true;
                 dragPieceId_ = hit.pieceId;
@@ -1678,13 +1790,561 @@ bool ToolManager::onMousePress(Vec2 worldPos, double hitRadiusMm, bool shiftDown
         return mirrorSelectedInternals();
     }
 
+    // =========================================================================
+    // Tier 2 Full 2D Industrial CAD Tool Canvas Handlers (Tools 48..75)
+    // =========================================================================
+
+    // 48. SeamCornerTool (Alt+S)
+    if (activeTool_ == ToolId::SeamCornerTool) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4,
+                                    FilterPoint | FilterCurvePoint | FilterCornerPoint);
+        if (hit.kind != HitKind::Point) return false;
+        const auto* pc = findPiecePtr(doc, hit.pieceId);
+        if (!pc || hit.index < 0 || hit.index >= static_cast<int>(pc->boundary.size())) return false;
+        selection_.clear();
+        selection_.points.insert({hit.pieceId, hit.entityId});
+        CornerType targetType = defaultCornerType;
+        if (shiftDown) {
+            int nextVal = (static_cast<int>(pc->boundary[hit.index].cornerType) + 1) % 13;
+            targetType = static_cast<CornerType>(nextVal);
+            defaultCornerType = targetType;
+        }
+        return applySeamCorner(targetType, defaultSeamCornerParamMm);
+    }
+
+    // 49. MatchSeam
+    if (activeTool_ == ToolId::MatchSeam) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, FilterSegment | FilterPiece);
+        if (hit.pieceId == kInvalidId) return false;
+        if (pendingMatchSeamPieceId_ == kInvalidId) {
+            pendingMatchSeamPieceId_ = hit.pieceId;
+            pendingMatchSeamSegIdx_ = (hit.kind == HitKind::Segment) ? hit.index : -1;
+            const auto* pc = findPiecePtr(doc, hit.pieceId);
+            double w = (pc && !pc->boundary.empty())
+                           ? ((pendingMatchSeamSegIdx_ >= 0 && pendingMatchSeamSegIdx_ < static_cast<int>(pc->boundary.size()))
+                                  ? pc->boundary[pendingMatchSeamSegIdx_].seamAllowance
+                                  : pc->boundary[0].seamAllowance)
+                           : 0.0;
+            setStatus("已拾取源缝份 (" + formatMm(w) + " mm)，请单击目标边或目标裁片以匹配复制缝份。");
+            return true;
+        }
+        EntityId srcPid = pendingMatchSeamPieceId_;
+        int srcSeg = pendingMatchSeamSegIdx_;
+        pendingMatchSeamPieceId_ = kInvalidId;
+        pendingMatchSeamSegIdx_ = -1;
+        if (srcSeg >= 0 && hit.kind == HitKind::Segment) {
+            return copySeamBetweenSegments(srcPid, srcSeg, hit.pieceId, hit.index);
+        }
+        return matchSeamBetweenPieces(srcPid, hit.pieceId);
+    }
+
+    // 50. DartPivot (Shift+D): Click 1 = pivot point (or existing dart), Click 2 = target segment
+    if (activeTool_ == ToolId::DartPivot) {
+        if (pendingDraftWorld_.empty() && pendingPivotDartId_ == kInvalidId) {
+            // Check if clicking an existing dart for rigid rotation
+            auto dHit = spatial_.hitTest(doc, worldPos, r * 1.5, FilterDart | FilterInternal);
+            if (dHit.pieceId != kInvalidId && (dHit.kind == HitKind::Dart || dHit.kind == HitKind::Internal)) {
+                if (const auto* pc = findPiecePtr(doc, dHit.pieceId)) {
+                    for (const auto& ds : pc->darts) {
+                        if (ds.internalId == dHit.entityId || ds.id == dHit.entityId) {
+                            pendingPivotDartPieceId_ = pc->id;
+                            pendingPivotDartId_ = ds.id;
+                            Vec2 apexW = pc->transform.apply(ds.apexLocal);
+                            pendingDraftPieceId_ = pc->id;
+                            pendingDraftWorld_ = {apexW};
+                            preview_.hasRubberBand = true;
+                            preview_.rubberPoints = {apexW, worldPos};
+                            setStatus("已选中刚体省道，请单击目标轮廓边完成刚体转省。");
+                            return true;
+                        }
+                    }
+                }
+            }
+            EntityId pid = findPieceContaining(doc, worldPos);
+            if (pid == kInvalidId) {
+                auto hit = spatial_.hitTest(doc, worldPos, r * 2.0, FilterPiece | FilterSegment);
+                pid = hit.pieceId;
+            }
+            if (pid == kInvalidId) return false;
+            pendingDraftPieceId_ = pid;
+            pendingDraftWorld_ = {worldPos};
+            preview_.hasRubberBand = true;
+            preview_.rubberPoints = {worldPos, worldPos};
+            setStatus("已设省尖枢轴点，请单击目标轮廓边以枢轴张开建省。");
+            return true;
+        }
+        auto segHit = spatial_.hitTest(doc, worldPos, r * 1.6, FilterSegment);
+        if (segHit.kind != HitKind::Segment || segHit.pieceId != pendingDraftPieceId_) {
+            setStatus("请单击同一裁片的轮廓边作为目标省口边。");
+            return false;
+        }
+        const auto* pc = findPiecePtr(doc, segHit.pieceId);
+        if (!pc || pc->boundary.size() < 2) return false;
+        int n = static_cast<int>(pc->boundary.size());
+        int seg = ((segHit.index % n) + n) % n;
+        double t = pointToSegment(worldPos,
+                                  pc->transform.apply(pc->boundary[seg].pos),
+                                  pc->transform.apply(pc->boundary[(seg + 1) % n].pos)).t;
+        EntityId pid = pendingDraftPieceId_;
+        EntityId rigidDartId = pendingPivotDartId_;
+        Vec2 pivotW = pendingDraftWorld_.front();
+        pendingDraftWorld_.clear();
+        pendingDraftPieceId_ = kInvalidId;
+        pendingPivotDartPieceId_ = kInvalidId;
+        pendingPivotDartId_ = kInvalidId;
+        preview_.hasRubberBand = false;
+        if (rigidDartId != kInvalidId) {
+            return rotateDartRigidOnPiece(pid, rigidDartId, seg, t, defaultDartFoldDir);
+        }
+        return createDartByPivotAt(pid, pivotW, seg, t, defaultDartOpenAngleDeg);
+    }
+
+    // 51. DartMulti
+    if (activeTool_ == ToolId::DartMulti) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, FilterSegment | FilterPiece);
+        if (hit.pieceId == kInvalidId) return false;
+        const auto* pc = findPiecePtr(doc, hit.pieceId);
+        if (!pc) return false;
+        int seg = (hit.kind == HitKind::Segment) ? hit.index : findNearestSegment(*pc, worldPos);
+        if (seg < 0) return false;
+        selection_.clear();
+        selection_.segments.insert({pc->id, seg});
+        return createMultipleDartsOnSelection(defaultMultiDartCount, defaultDartWidthMm,
+                                              defaultDartDepthMm, defaultDartFoldDir);
+    }
+
+    // 52. DartFan (Click 1 = hinge, Click 2..N = slash targets, Right-click/Enter finishes)
+    if (activeTool_ == ToolId::DartFan) {
+        if (pendingDraftWorld_.empty()) {
+            EntityId pid = findPieceContaining(doc, worldPos);
+            if (pid == kInvalidId) {
+                auto hit = spatial_.hitTest(doc, worldPos, r * 2.0, FilterPiece | FilterSegment);
+                pid = hit.pieceId;
+            }
+            if (pid == kInvalidId) return false;
+            pendingDraftPieceId_ = pid;
+            pendingDraftWorld_.push_back(worldPos);
+            preview_.hasRubberBand = true;
+            preview_.rubberPoints = {worldPos, worldPos};
+            setStatus("扇形展省：已设铰链点，请依次单击展省剪开目标点，右键/回车执行展省。");
+            return true;
+        }
+        pendingDraftWorld_.push_back(worldPos);
+        preview_.hasRubberBand = true;
+        preview_.rubberPoints.clear();
+        const Vec2 hinge = pendingDraftWorld_.front();
+        for (size_t i = 1; i < pendingDraftWorld_.size(); ++i) {
+            preview_.rubberPoints.push_back(hinge);
+            preview_.rubberPoints.push_back(pendingDraftWorld_[i]);
+        }
+        setStatus("扇形展省：已添加 " + std::to_string(pendingDraftWorld_.size() - 1) +
+                  " 条展省射线，可继续点选或右键/回车完成。");
+        return true;
+    }
+
+    // 53. PleatMulti
+    if (activeTool_ == ToolId::PleatMulti) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, FilterSegment | FilterPiece);
+        if (hit.pieceId == kInvalidId) return false;
+        const auto* pc = findPiecePtr(doc, hit.pieceId);
+        if (!pc) return false;
+        int seg = (hit.kind == HitKind::Segment) ? hit.index : findNearestSegment(*pc, worldPos);
+        if (seg < 0) return false;
+        selection_.clear();
+        selection_.segments.insert({pc->id, seg});
+        return createMultiplePleatsOnSelection(defaultMultiPleatCount, defaultPleatKind,
+                                               defaultPleatDepthMm, defaultPleatSpacingMm,
+                                               defaultPleatFoldRight);
+    }
+
+    // 54. PleatToggle (Alt+L)
+    if (activeTool_ == ToolId::PleatToggle) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.5, FilterInternal | FilterPiece | FilterSegment);
+        if (hit.pieceId == kInvalidId) return false;
+        const auto* pc = findPiecePtr(doc, hit.pieceId);
+        if (!pc || pc->pleats.empty()) {
+            setStatus("该裁片暂无可切换开/闭状态的褶皱。");
+            return false;
+        }
+        selection_.clear();
+        selection_.pieceIds.insert(pc->id);
+        EntityId bestPleatId = pc->pleats.front().id;
+        double bestDist = 1e30;
+        Vec2 lp = pc->transform.inverseApply(worldPos);
+        for (const auto& pl : pc->pleats) {
+            double d = (pl.topAnchorLocal - lp).length();
+            if (d < bestDist) {
+                bestDist = d;
+                bestPleatId = pl.id;
+            }
+        }
+        return toggleSelectedPleat(bestPleatId);
+    }
+
+    // 55. NotchAlongSeg (Ctrl+Shift+N)
+    if (activeTool_ == ToolId::NotchAlongSeg) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, FilterSegment | FilterPiece);
+        if (hit.pieceId == kInvalidId) return false;
+        const auto* pc = findPiecePtr(doc, hit.pieceId);
+        if (!pc) return false;
+        int seg = (hit.kind == HitKind::Segment) ? hit.index : findNearestSegment(*pc, worldPos);
+        if (seg < 0) return false;
+        selection_.clear();
+        selection_.segments.insert({pc->id, seg});
+        return addNotchesAlongSelectedSegment(defaultNotchAlongCount, defaultNotchType,
+                                              defaultNotchDepthMm, defaultNotchWidthMm,
+                                              defaultAlongStartMarginMm, defaultAlongEndMarginMm);
+    }
+
+    // 56. ButtonAlongSeg
+    if (activeTool_ == ToolId::ButtonAlongSeg) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, FilterSegment | FilterPiece);
+        if (hit.pieceId == kInvalidId) return false;
+        const auto* pc = findPiecePtr(doc, hit.pieceId);
+        if (!pc) return false;
+        int seg = (hit.kind == HitKind::Segment) ? hit.index : findNearestSegment(*pc, worldPos);
+        if (seg < 0) return false;
+        selection_.clear();
+        selection_.segments.insert({pc->id, seg});
+        return addButtonsAlongSelectedSegment(defaultButtonAlongCount, defaultDrillRadiusMm,
+                                              defaultButtonInsetMm, defaultAlongStartMarginMm,
+                                              defaultAlongEndMarginMm);
+    }
+
+    // 57. TracePiece (Ctrl+B): click boundary segments to build chain, right-click/Enter builds piece
+    if (activeTool_ == ToolId::TracePiece) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.5, FilterSegment);
+        if (hit.kind != HitKind::Segment) return false;
+        const auto* pc = findPiecePtr(doc, hit.pieceId);
+        if (!pc || pc->boundary.size() < 2) return false;
+        int n = static_cast<int>(pc->boundary.size());
+        int seg = ((hit.index % n) + n) % n;
+        pendingTraceChain_.push_back({pc->id, seg, shiftDown});
+        preview_.hasRubberBand = true;
+        preview_.rubberPoints.clear();
+        for (const auto& st : pendingTraceChain_) {
+            if (const auto* tp = findPiecePtr(doc, st.pieceId); tp && tp->boundary.size() >= 2) {
+                int tn = static_cast<int>(tp->boundary.size());
+                int ts = ((st.segIdx % tn) + tn) % tn;
+                Vec2 a = tp->transform.apply(tp->boundary[ts].pos);
+                Vec2 b = tp->transform.apply(tp->boundary[(ts + 1) % tn].pos);
+                if (st.reverse) std::swap(a, b);
+                if (preview_.rubberPoints.empty() || (preview_.rubberPoints.back() - a).length() > 1e-3) {
+                    preview_.rubberPoints.push_back(a);
+                }
+                preview_.rubberPoints.push_back(b);
+            }
+        }
+        setStatus("描绘边界建片：已拾取 " + std::to_string(pendingTraceChain_.size()) +
+                  " 段边界，右键/回车提取独立新裁片。");
+        return true;
+    }
+
+    // 58. FoldPiece (Alt+F): 2-click fold line on piece
+    if (activeTool_ == ToolId::FoldPiece) {
+        if (pendingDraftWorld_.empty()) {
+            EntityId pid = findPieceContaining(doc, worldPos);
+            if (pid == kInvalidId) {
+                auto hit = spatial_.hitTest(doc, worldPos, r * 2.0, FilterPiece | FilterSegment);
+                pid = hit.pieceId;
+            }
+            if (pid == kInvalidId) return false;
+            pendingDraftPieceId_ = pid;
+            pendingDraftWorld_ = {worldPos};
+            preview_.hasRubberBand = true;
+            preview_.rubberPoints = {worldPos, worldPos};
+            setStatus("纸样对折：请单击折线终点（按住 Shift 切换保留侧）。");
+            return true;
+        }
+        EntityId pid = pendingDraftPieceId_;
+        Vec2 p1 = pendingDraftWorld_.front();
+        pendingDraftWorld_.clear();
+        pendingDraftPieceId_ = kInvalidId;
+        preview_.hasRubberBand = false;
+        return foldPieceAlongTwoPoints(pid, p1, worldPos, !shiftDown);
+    }
+
+    // 59. TrimInternal (Shift+E): click internal to trim at boundary; Shift+click 2 open internals to join
+    if (activeTool_ == ToolId::TrimInternal) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.5, FilterInternal | FilterDart);
+        if (hit.kind != HitKind::Internal && hit.kind != HitKind::Dart) return false;
+        if (shiftDown) {
+            selection_.internals.insert({hit.pieceId, hit.entityId});
+            if (selection_.internals.size() >= 2) {
+                return joinSelectedOpenInternals(5.0);
+            }
+            setStatus("已选第 1 条开放内部线，Shift+单击第 2 条以首尾连接。");
+            return true;
+        }
+        selection_.clear();
+        selection_.internals.insert({hit.pieceId, hit.entityId});
+        return trimSelectedInternal();
+    }
+
+    // 60. ScalePiece
+    if (activeTool_ == ToolId::ScalePiece) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, FilterPiece | FilterSegment);
+        if (hit.pieceId == kInvalidId) return false;
+        selection_.clear();
+        selection_.pieceIds.insert(hit.pieceId);
+        return scaleSelectedPieces(defaultScaleXPercent, defaultScaleYPercent, true, true);
+    }
+
+    // 61. WalkSegments (Alt+Shift+W): multi-segment continuous walk
+    if (activeTool_ == ToolId::WalkSegments) {
+        if (multiWalkPhase_ == 2 && !multiWalkStatChain_.empty() && !multiWalkMoveChain_.empty()) {
+            // Project click onto stationary chain polyline to compute new walkedArcMm
+            auto res0 = computeMultiSegmentWalkPose(doc, multiWalkStatChain_, multiWalkMoveChain_,
+                                                    multiWalkArcMm_, walkClockwise_,
+                                                    walkOpts_.ratioMoving, walkOpts_.ratioStationary, true);
+            if (res0.valid && res0.stationaryChainWorld.size() >= 2) {
+                double bestDist = 1e30;
+                double bestArc = multiWalkArcMm_;
+                double accum = 0.0;
+                for (size_t i = 0; i + 1 < res0.stationaryChainWorld.size(); ++i) {
+                    Vec2 a = res0.stationaryChainWorld[i];
+                    Vec2 b = res0.stationaryChainWorld[i + 1];
+                    auto sh = pointToSegment(worldPos, a, b);
+                    double segLen = (b - a).length();
+                    if (sh.dist < bestDist) {
+                        bestDist = sh.dist;
+                        bestArc = accum + sh.t * segLen;
+                    }
+                    accum += segLen;
+                }
+                multiWalkArcMm_ = bestArc;
+                updateMultiWalkPreview();
+                return true;
+            }
+            return false;
+        }
+
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.6, FilterSegment);
+        if (hit.kind != HitKind::Segment) return false;
+        SegmentTarget target{hit.pieceId, hit.index, false};
+
+        if (multiWalkPhase_ == 0) {
+            // If clicking a different piece without Shift when moving chain already has segments -> auto advance to phase 1!
+            if (!multiWalkMoveChain_.empty() && !shiftDown &&
+                multiWalkMoveChain_.front().pieceId != hit.pieceId) {
+                multiWalkPhase_ = 1;
+            } else {
+                multiWalkMoveChain_.push_back(target);
+                setStatus("多段步行：已选移动链 " + std::to_string(multiWalkMoveChain_.size()) +
+                          " 段，继续点选同片邻边或直接单击固定片边开始步行（右键确认链）。");
+                return true;
+            }
+        }
+        if (multiWalkPhase_ == 1) {
+            multiWalkStatChain_.push_back(target);
+            multiWalkArcMm_ = 0.0;
+            updateMultiWalkPreview();
+            if (!shiftDown) {
+                multiWalkPhase_ = 2;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    // 62. EqualSegments (Alt+E): click 2+ segments to create & solve equal-segment constraint
+    if (activeTool_ == ToolId::EqualSegments) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, FilterSegment);
+        if (hit.kind != HitKind::Segment) return false;
+        SegmentTarget tgt{hit.pieceId, hit.index, false};
+        bool dup = false;
+        for (const auto& s : pendingConstraintSegs_) {
+            if (s.pieceId == tgt.pieceId && s.segIdx == tgt.segIdx) { dup = true; break; }
+        }
+        if (!dup) pendingConstraintSegs_.push_back(tgt);
+        selection_.segments.insert({hit.pieceId, hit.index});
+        if (!shiftDown && pendingConstraintSegs_.size() >= 2) {
+            auto segs = pendingConstraintSegs_;
+            pendingConstraintSegs_.clear();
+            return addEqualSegmentsConstraint(segs);
+        }
+        setStatus("相等线段约束：已选 " + std::to_string(pendingConstraintSegs_.size()) +
+                  " 条边，单击下一条边建立约束（按住 Shift 可多选后右键完成）。");
+        return true;
+    }
+
+    // 63. PointConnection (Alt+C): click 2 boundary points on pieces to create & solve connection constraint
+    if (activeTool_ == ToolId::PointConnection) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.5,
+                                    FilterPoint | FilterCurvePoint | FilterCornerPoint);
+        if (hit.kind != HitKind::Point) return false;
+        if (pendingConnPieceA_ == kInvalidId) {
+            pendingConnPieceA_ = hit.pieceId;
+            pendingConnPtA_ = hit.entityId;
+            selection_.clear();
+            selection_.points.insert({hit.pieceId, hit.entityId});
+            setStatus("跨片点连接：已选点 A，请单击另一裁片的轮廓顶点 B。");
+            return true;
+        }
+        EntityId pA = pendingConnPieceA_;
+        EntityId ptA = pendingConnPtA_;
+        pendingConnPieceA_ = kInvalidId;
+        pendingConnPtA_ = kInvalidId;
+        return addPointConnection(pA, ptA, hit.pieceId, hit.entityId);
+    }
+
+    // 64. SegmentLength: click segment -> select & show current length; applyNumericInput changes exact length
+    if (activeTool_ == ToolId::SegmentLength) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, FilterSegment);
+        if (hit.kind != HitKind::Segment) return false;
+        const auto* pc = findPiecePtr(doc, hit.pieceId);
+        if (!pc) return false;
+        selection_.clear();
+        selection_.segments.insert({hit.pieceId, hit.index});
+        double curLen = segmentArcLength(*pc, hit.index);
+        defaultTargetSegLengthMm = curLen;
+        setStatus("精确改段长：当前边长 " + formatMm(curLen) + " mm，请在底部输入目标长度(mm)后回车。");
+        return true;
+    }
+
+    // 65. TrackLineTool (Alt+T)
+    if (activeTool_ == ToolId::TrackLineTool) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, FilterPiece | FilterSegment);
+        if (hit.pieceId == kInvalidId) return false;
+        selection_.clear();
+        selection_.pieceIds.insert(hit.pieceId);
+        if (shiftDown) {
+            return clearTrackLinesOnSelection();
+        }
+        return saveTrackLineOnSelection();
+    }
+
+    // 66. ChamferCorner
+    if (activeTool_ == ToolId::ChamferCorner) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4,
+                                    FilterPoint | FilterCurvePoint | FilterCornerPoint);
+        if (hit.kind != HitKind::Point) return false;
+        selection_.clear();
+        selection_.points.insert({hit.pieceId, hit.entityId});
+        return chamferSelectedCorner(defaultChamferDistMm);
+    }
+
+    // 67. SubsegmentMove: click start point, click end point, then drag (Shift=rotate)
+    if (activeTool_ == ToolId::SubsegmentMove) {
+        if (subsegPieceId_ != kInvalidId && subsegStartIdx_ >= 0 && subsegEndIdx_ >= 0) {
+            if (const auto* pc = findPiecePtr(doc, subsegPieceId_); pc && !pc->locked) {
+                history_.beginCoalesce("subseg_move", "subsegment_move",
+                                       shiftDown ? "旋转轮廓子段" : "平移轮廓子段", {subsegPieceId_});
+                dragging_ = true;
+                dragPieceId_ = subsegPieceId_;
+                dragShift_ = shiftDown;
+                setStatus(shiftDown ? "拖动绕子段中点旋转，松开完成。" : "拖动整体平移选中子段，松开完成。");
+                return true;
+            }
+            return false;
+        }
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.5,
+                                    FilterPoint | FilterCurvePoint | FilterCornerPoint);
+        if (hit.kind != HitKind::Point) return false;
+        if (subsegPieceId_ == kInvalidId || subsegPieceId_ != hit.pieceId || subsegStartIdx_ < 0) {
+            subsegPieceId_ = hit.pieceId;
+            subsegStartIdx_ = hit.index;
+            subsegEndIdx_ = -1;
+            selection_.clear();
+            selection_.points.insert({hit.pieceId, hit.entityId});
+            setStatus("子段平移/旋转：已选起点，请单击同一裁片的子段终点。");
+            return true;
+        }
+        subsegEndIdx_ = hit.index;
+        if (const auto* pc = findPiecePtr(doc, subsegPieceId_); pc && !pc->boundary.empty()) {
+            int n = static_cast<int>(pc->boundary.size());
+            int cur = ((subsegStartIdx_ % n) + n) % n;
+            int end = ((subsegEndIdx_ % n) + n) % n;
+            selection_.points.clear();
+            for (int guard = 0; guard < n; ++guard) {
+                selection_.points.insert({pc->id, pc->boundary[cur].id});
+                if (cur == end) break;
+                cur = (cur + 1) % n;
+            }
+        }
+        setStatus("子段范围已确定，按住拖动平移(Shift+拖动旋转)或底部输入 ΔX/ΔY，右键重置。");
+        return true;
+    }
+
+    // 68..72 Parametric Block Primitives (click canvas to place at cursor)
+    if (activeTool_ == ToolId::NewPolygonPiece) {
+        return addNewPolygonPiece("多边形裁片", defaultPolygonSides, defaultPolygonRadiusMm,
+                                  "主布", defaultSeamMm, worldPos);
+    }
+    if (activeTool_ == ToolId::NewSectorPiece) {
+        return addNewSectorPiece("扇形裁片", defaultSectorInnerRadiusMm, defaultSectorOuterRadiusMm,
+                                 defaultSectorSweepDeg, "主布", defaultSeamMm, worldPos);
+    }
+    if (activeTool_ == ToolId::NewArcPiece) {
+        return addNewArcPiece("弧形裁片", defaultArcBandWidthMm, defaultArcTopLenMm,
+                              defaultArcBottomLenMm, "主布", defaultSeamMm, worldPos);
+    }
+    if (activeTool_ == ToolId::NewSpiralPiece) {
+        return addNewSpiralPiece("螺旋裁片", defaultSpiralTurns, defaultSpiralInnerRadiusMm,
+                                 defaultSpiralBandWidthMm, "主布", defaultSeamMm, worldPos);
+    }
+    if (activeTool_ == ToolId::GussetTool) {
+        return addNewGussetPiece(defaultGussetWidthMm, defaultGussetLengthMm,
+                                 defaultGussetTopCurveMm, "主布", worldPos);
+    }
+
+    // 73. AlignByLine (Shift+G): 2 clicks define reference line, projects selected points onto it
+    if (activeTool_ == ToolId::AlignByLine) {
+        if (pendingDraftWorld_.empty()) {
+            pendingDraftWorld_ = {worldPos};
+            preview_.hasRubberBand = true;
+            preview_.rubberPoints = {worldPos, worldPos};
+            setStatus("沿参考线对齐：已设参考线起点，请单击终点以对齐所选控制点。");
+            return true;
+        }
+        Vec2 lineA = pendingDraftWorld_.front();
+        pendingDraftWorld_.clear();
+        preview_.hasRubberBand = false;
+        return alignSelectedPointsByLine(lineA, worldPos);
+    }
+
+    // 74. SelectSegment
+    if (activeTool_ == ToolId::SelectSegment) {
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, FilterSegment);
+        if (hit.kind == HitKind::Segment) {
+            selection_.applyHit(hit, shiftDown, ctrlDown);
+            setStatus("已选线段共 " + std::to_string(selection_.segments.size()) + " 条。");
+            return true;
+        }
+        isMarquee_ = true;
+        dragging_ = true;
+        preview_.hasMarquee = true;
+        preview_.marqueeRect = {worldPos.x, worldPos.y, worldPos.x, worldPos.y};
+        preview_.marqueeCrossing = false;
+        return true;
+    }
+
+    // 75. SelectInternal (Shift+I)
+    if (activeTool_ == ToolId::SelectInternal) {
+        uint32_t intMask = FilterInternal | FilterDart | FilterNotch | FilterDrillHole | FilterText | FilterGrainline;
+        auto hit = spatial_.hitTest(doc, worldPos, r * 1.4, intMask);
+        if (hit.kind != HitKind::None) {
+            selection_.applyHit(hit, shiftDown, ctrlDown);
+            setStatus("已选内部图元共 " + std::to_string(selection_.totalCount()) + " 项。");
+            return true;
+        }
+        isMarquee_ = true;
+        dragging_ = true;
+        preview_.hasMarquee = true;
+        preview_.marqueeRect = {worldPos.x, worldPos.y, worldPos.x, worldPos.y};
+        preview_.marqueeCrossing = false;
+        return true;
+    }
+
     return false;
 }
 
 bool ToolManager::onMouseMove(Vec2 worldPos, double hitRadiusMm, bool /*shiftDown*/, bool /*ctrlDown*/) {
     // Live rubber-band update for drafting tools
     if ((activeTool_ == ToolId::InternalLine || activeTool_ == ToolId::CutPiece ||
-         activeTool_ == ToolId::ArcTool || activeTool_ == ToolId::AddFullness) &&
+         activeTool_ == ToolId::ArcTool || activeTool_ == ToolId::AddFullness ||
+         activeTool_ == ToolId::DartPivot || activeTool_ == ToolId::FoldPiece ||
+         activeTool_ == ToolId::AlignByLine) &&
         !pendingDraftWorld_.empty() && !dragging_ && !clickMoveActive_) {
         updateHoverPreview(worldPos, hitRadiusMm);
         Vec2 endPt = (activeTool_ == ToolId::CutPiece && preview_.hasHover) ? preview_.hoverPosWorld : worldPos;
@@ -1848,6 +2508,36 @@ bool ToolManager::onMouseMove(Vec2 worldPos, double hitRadiusMm, bool /*shiftDow
         return true;
     }
 
+    // SubsegmentMove coalesced drag / Shift-rotate
+    if (activeTool_ == ToolId::SubsegmentMove && subsegPieceId_ != kInvalidId &&
+        subsegStartIdx_ >= 0 && subsegEndIdx_ >= 0) {
+        Vec2 prevW = dragLastWorld_;
+        bool doRot = dragShift_;
+        history_.updateCoalesced([&](PatternDocument& d) {
+            if (auto* pc = findPiecePtr(d, subsegPieceId_); pc && !pc->locked) {
+                if (doRot) {
+                    int n = static_cast<int>(pc->boundary.size());
+                    if (n >= 2) {
+                        int s = ((subsegStartIdx_ % n) + n) % n;
+                        int e = ((subsegEndIdx_ % n) + n) % n;
+                        Vec2 pivotLocal = (pc->boundary[s].pos + pc->boundary[e].pos) * 0.5;
+                        Vec2 pivotW = pc->transform.apply(pivotLocal);
+                        double a0 = std::atan2(prevW.y - pivotW.y, prevW.x - pivotW.x);
+                        double a1 = std::atan2(worldPos.y - pivotW.y, worldPos.x - pivotW.x);
+                        double dDeg = (a1 - a0) * 180.0 / kPi;
+                        rotateSubsegment(*pc, s, e, pivotLocal, dDeg);
+                    }
+                } else {
+                    moveSubsegment(*pc, subsegStartIdx_, subsegEndIdx_,
+                                   worldDeltaToLocal(*pc, prevW, worldPos));
+                }
+            }
+        });
+        updateMoveHud();
+        dragLastWorld_ = worldPos;
+        return true;
+    }
+
     // RotatePiece
     if (activeTool_ == ToolId::RotatePiece && dragPieceId_ != kInvalidId) {
         Vec2 prevW = dragLastWorld_;
@@ -1903,7 +2593,11 @@ bool ToolManager::onMouseRelease(Vec2 worldPos, double /*hitRadiusMm*/, bool shi
             bool crossing = (worldPos.x < dragStartWorld_.x);
             uint32_t mask = (activeTool_ == ToolId::MultiMove)
                                 ? (FilterPoint | FilterCurvePoint | FilterCornerPoint)
-                                : filter_.mask();
+                                : (activeTool_ == ToolId::SelectSegment)
+                                      ? FilterSegment
+                                      : (activeTool_ == ToolId::SelectInternal)
+                                            ? (FilterInternal | FilterDart | FilterNotch | FilterDrillHole | FilterText | FilterGrainline)
+                                            : filter_.mask();
             auto mq = spatial_.marqueeSelect(history_.document(), rect, crossing, mask);
             selection_.applyMarquee(mq, shiftDown || dragShift_, ctrlDown || dragCtrl_);
             setStatus(std::string(crossing ? "交叉框选" : "包含框选") + "完成：已选 " +
@@ -1971,6 +2665,53 @@ bool ToolManager::onRightClickFinish() {
     }
     if (activeTool_ == ToolId::WalkPiece && (walkMovePieceId_ != kInvalidId || walkHasStartArc_)) {
         cancelCurrentWalkPair();
+        return true;
+    }
+    if (activeTool_ == ToolId::WalkSegments) {
+        if (multiWalkPhase_ == 0 && !multiWalkMoveChain_.empty()) {
+            multiWalkPhase_ = 1;
+            setStatus("多段步行：移动链已锁定 (" + std::to_string(multiWalkMoveChain_.size()) +
+                      " 段)，请单击固定片轮廓边开始步行。");
+            return true;
+        }
+        if (multiWalkPhase_ == 1 && !multiWalkStatChain_.empty()) {
+            multiWalkPhase_ = 2;
+            updateMultiWalkPreview();
+            return true;
+        }
+        if (!multiWalkMoveChain_.empty() || !multiWalkStatChain_.empty()) {
+            multiWalkMoveChain_.clear();
+            multiWalkStatChain_.clear();
+            multiWalkArcMm_ = 0.0;
+            multiWalkPhase_ = 0;
+            clearWalkState();
+            setStatus("已结束多段连续步行。");
+            return true;
+        }
+    }
+    if (activeTool_ == ToolId::DartFan && pendingDraftPieceId_ != kInvalidId &&
+        pendingDraftWorld_.size() >= 2) {
+        EntityId pid = pendingDraftPieceId_;
+        Vec2 hinge = pendingDraftWorld_.front();
+        std::vector<Vec2> targets(pendingDraftWorld_.begin() + 1, pendingDraftWorld_.end());
+        pendingDraftPieceId_ = kInvalidId;
+        pendingDraftWorld_.clear();
+        preview_.hasRubberBand = false;
+        return fanSpreadDartsOnPiece(pid, hinge, targets, defaultFanSpreadMm);
+    }
+    if (activeTool_ == ToolId::TracePiece && !pendingTraceChain_.empty()) {
+        return commitTracePiece();
+    }
+    if (activeTool_ == ToolId::EqualSegments && pendingConstraintSegs_.size() >= 2) {
+        auto segs = pendingConstraintSegs_;
+        pendingConstraintSegs_.clear();
+        return addEqualSegmentsConstraint(segs);
+    }
+    if (activeTool_ == ToolId::SubsegmentMove && subsegPieceId_ != kInvalidId) {
+        subsegPieceId_ = kInvalidId;
+        subsegStartIdx_ = -1;
+        subsegEndIdx_ = -1;
+        setStatus("已重置子段选区，请重新单击子段起点。");
         return true;
     }
     if (activeTool_ == ToolId::InternalLine && pendingDraftPieceId_ != kInvalidId &&
@@ -2080,6 +2821,72 @@ bool ToolManager::applyNumericInput(double v1, double v2) {
 
         case ToolId::RotatePiece:
             return rotateSelectedPieces(v1);
+
+        case ToolId::SeamCornerTool:
+            defaultSeamCornerParamMm = std::max(0.0, v1);
+            return applySeamCorner(defaultCornerType, defaultSeamCornerParamMm);
+
+        case ToolId::DartMulti:
+            if (v1 >= 2.0) defaultMultiDartCount = static_cast<int>(std::round(v1));
+            if (v2 >= 2.0) defaultDartWidthMm = v2;
+            return createMultipleDartsOnSelection(defaultMultiDartCount, defaultDartWidthMm,
+                                                  defaultDartDepthMm, defaultDartFoldDir);
+
+        case ToolId::DartPivot:
+            if (std::fabs(v1) > 0.1) defaultDartOpenAngleDeg = v1;
+            return true;
+
+        case ToolId::DartFan:
+            if (std::fabs(v1) > 0.5) defaultFanSpreadMm = v1;
+            return true;
+
+        case ToolId::PleatMulti:
+            if (v1 >= 1.0) defaultMultiPleatCount = static_cast<int>(std::round(v1));
+            if (v2 >= 1.0) defaultPleatDepthMm = v2;
+            return createMultiplePleatsOnSelection(defaultMultiPleatCount, defaultPleatKind,
+                                                   defaultPleatDepthMm, defaultPleatSpacingMm,
+                                                   defaultPleatFoldRight);
+
+        case ToolId::NotchAlongSeg:
+            if (v1 >= 1.0) defaultNotchAlongCount = static_cast<int>(std::round(v1));
+            return addNotchesAlongSelectedSegment(defaultNotchAlongCount, defaultNotchType,
+                                                  defaultNotchDepthMm, defaultNotchWidthMm,
+                                                  defaultAlongStartMarginMm, defaultAlongEndMarginMm);
+
+        case ToolId::ButtonAlongSeg:
+            if (v1 >= 1.0) defaultButtonAlongCount = static_cast<int>(std::round(v1));
+            if (v2 >= 1.0) defaultButtonInsetMm = v2;
+            return addButtonsAlongSelectedSegment(defaultButtonAlongCount, defaultDrillRadiusMm,
+                                                  defaultButtonInsetMm, defaultAlongStartMarginMm,
+                                                  defaultAlongEndMarginMm);
+
+        case ToolId::ScalePiece: {
+            double sx = (v1 > 1.0) ? v1 : defaultScaleXPercent;
+            double sy = (v2 > 1.0) ? v2 : sx;
+            defaultScaleXPercent = sx;
+            defaultScaleYPercent = sy;
+            return scaleSelectedPieces(sx, sy, true, true);
+        }
+
+        case ToolId::SegmentLength:
+            if (v1 > 0.5) {
+                defaultTargetSegLengthMm = v1;
+                return setSelectedSegmentLength(v1, v2 >= 0.0);
+            }
+            return false;
+
+        case ToolId::ChamferCorner:
+            if (v1 > 0.5) {
+                defaultChamferDistMm = v1;
+                return chamferSelectedCorner(v1);
+            }
+            return false;
+
+        case ToolId::SubsegmentMove:
+            if (subsegPieceId_ != kInvalidId && subsegStartIdx_ >= 0 && subsegEndIdx_ >= 0) {
+                return moveSelectedSubsegment(subsegPieceId_, subsegStartIdx_, subsegEndIdx_, {v1, v2});
+            }
+            return false;
 
         default:
             break;
@@ -2828,8 +3635,41 @@ bool ToolManager::compareSelectedSegments() {
     return true;
 }
 
+bool ToolManager::executeOneShotTool(ToolId id) {
+    switch (id) {
+        case ToolId::DeleteEntity:
+            return deleteSelection(false);
+        case ToolId::ToggleCurve:
+            return toggleCurveOnSelection();
+        case ToolId::RemoveSeam:
+            return removeSelectedSeam();
+        case ToolId::SwapSewCut:
+            return swapSewCutOnSelection();
+        case ToolId::HalfUnfold:
+            return unfoldSelectedHalfPiece();
+        case ToolId::CloseDart:
+            return closeSelectedDart();
+        case ToolId::HalfClose:
+            return closeSelectedHalfPiece();
+        case ToolId::CleanupPoints:
+            return cleanupSelectedPoints(0.25);
+        case ToolId::ArrangeWorkspace:
+            return arrangeWorkspace();
+        case ToolId::RestorePiecePos:
+            return restoreSelectedPiecePosition();
+        case ToolId::VerticalGrainline:
+            return setSelectedVerticalGrainline();
+        case ToolId::PleatToggle:
+            return toggleSelectedPleat();
+        case ToolId::TrackLineTool:
+            return saveTrackLineOnSelection();
+        default:
+            return false;
+    }
+}
+
 bool ToolManager::handleKeyPress(const std::string& shortcutText) {
-    std::string norm = normalizeShortcut(shortcutText);
+    const std::string norm = ShortcutProfileManager::normalizeKeySequence(shortcutText);
     if (norm.empty()) return false;
 
     if (norm == "esc") {
@@ -2844,116 +3684,67 @@ bool ToolManager::handleKeyPress(const std::string& shortcutText) {
         return true;
     }
 
-    // Immediate PDS F5 / Walk / Rotate / Grainline shortcuts
-    if (norm == "f5") {
-        return toggleSewCutModeOnSelection();
-    }
-    if (norm == "shift+f5") {
-        return swapSewCutOnSelection();
-    }
-    if (norm == "ctrl+f5") {
-        return convertAllPiecesToCutLine();
-    }
-    if (norm == "f11") {
-        return toggleWalkDirection();
-    }
-    if (norm == "shift+f11") {
-        return pivotWalkPiece(5.0);
-    }
-    if (norm == "ctrl+f11") {
-        return pivotWalkPiece(-5.0);
-    }
-    if (norm == "f12") {
-        return addWalkNotch(true, true);
-    }
-    if (norm == "ctrl+f12") {
-        return addWalkNotch(true, false);
-    }
-    if (norm == "shift+f12") {
-        return addWalkNotch(false, true);
-    }
-    if (norm == "[") {
-        return rotateSelectedPieces(-90.0);
-    }
-    if (norm == "]") {
-        return rotateSelectedPieces(90.0);
-    }
-    if (norm == "-") {
-        return rotateSelectedPieces(-1.0);
-    }
-    if (norm == "shift+-") {
-        return rotateSelectedPieces(-5.0);
-    }
-    if (norm == "=") {
-        return rotateSelectedPieces(1.0);
-    }
-    if (norm == "shift+=") {
-        return rotateSelectedPieces(5.0);
-    }
-    if (norm == "ctrl+/") {
-        return alignSelectedPieceToGrainline();
-    }
-    if (norm == "shift+/") {
-        return resetSelectedGrainlineCenter();
-    }
-    if (norm == "ctrl+c") {
-        return copySelectedPieces();
-    }
-    if (norm == "ctrl+v") {
-        return pastePieces();
-    }
-    if (norm == "ctrl+k") {
-        return arrangeWorkspace();
-    }
-    if (norm == "ctrl+q") {
-        return cleanupSelectedPoints(0.25);
-    }
-    if (norm == "ctrl+h") {
-        return closeSelectedHalfPiece();
-    }
-    if (norm == "ctrl+alt+r") {
-        return restoreSelectedPiecePosition();
-    }
-    if (norm == "l") {
-        setActiveTool(ToolId::CreatePleat);
-        return true;
-    }
-    if (norm == "shift+l") {
-        setActiveTool(ToolId::PleatLine);
-        return true;
-    }
-
-    for (const auto& desc : allToolDescriptors()) {
-        if (normalizeShortcut(desc.shortcut) == norm) {
-            setActiveTool(desc.id);
-            if (desc.isOneShotAction) {
-                switch (desc.id) {
-                    case ToolId::DeleteEntity:
-                        deleteSelection(false);
-                        break;
-                    case ToolId::ToggleCurve:
-                        toggleCurveOnSelection();
-                        break;
-                    case ToolId::RemoveSeam:
-                        removeSelectedSeam();
-                        break;
-                    case ToolId::SwapSewCut:
-                        swapSewCutOnSelection();
-                        break;
-                    case ToolId::HalfUnfold:
-                        unfoldSelectedHalfPiece();
-                        break;
-                    default:
-                        break;
+    const std::string actionId = shortcuts_.resolveActionForKey(norm);
+    if (!actionId.empty()) {
+        // 1. Tool activation ("tool:<key>")
+        if (actionId.rfind("tool:", 0) == 0) {
+            const std::string toolKey = actionId.substr(5);
+            if (const auto* desc = findToolByKey(toolKey)) {
+                setActiveTool(desc->id);
+                if (desc->isOneShotAction) {
+                    executeOneShotTool(desc->id);
+                } else if (desc->id == ToolId::JoinPieces && selection_.segments.size() == 2) {
+                    joinSelectedSegments();
+                } else if (desc->id == ToolId::CompareSegments && selection_.segments.size() == 2) {
+                    compareSelectedSegments();
+                } else if (desc->id == ToolId::EqualSegments && selection_.segments.size() >= 2) {
+                    addEqualSegmentsConstraintFromSelection();
                 }
-            } else if (desc.id == ToolId::JoinPieces && selection_.segments.size() == 2) {
-                joinSelectedSegments();
-            } else if (desc.id == ToolId::CompareSegments && selection_.segments.size() == 2) {
+                return true;
+            }
+        }
+
+        // 2. Panel compare length also activates CompareSegments tool
+        if (actionId == "panel:compare_length") {
+            setActiveTool(ToolId::CompareSegments);
+            if (selection_.segments.size() == 2) {
                 compareSelectedSegments();
             }
             return true;
         }
+
+        // 3. Tool-layer commands ("cmd:*")
+        if (actionId == "cmd:toggle_sew_cut")    return toggleSewCutModeOnSelection();
+        if (actionId == "cmd:swap_sew_cut")      return swapSewCutOnSelection();
+        if (actionId == "cmd:convert_all_cut")   return convertAllPiecesToCutLine();
+        if (actionId == "cmd:lock_piece")        return toggleLockSelectedPieces();
+        if (actionId == "cmd:flip_h")            return flipSelectedPieces(true);
+        if (actionId == "cmd:flip_v")            return flipSelectedPieces(false);
+        if (actionId == "cmd:rot_seg_h")         return rotateSelectedSegmentAxis(true);
+        if (actionId == "cmd:rot_seg_v")         return rotateSelectedSegmentAxis(false);
+        if (actionId == "cmd:rotate_ccw_90")     return rotateSelectedPieces(-90.0);
+        if (actionId == "cmd:rotate_cw_90")      return rotateSelectedPieces(90.0);
+        if (actionId == "cmd:rotate_ccw_1")      return rotateSelectedPieces(-1.0);
+        if (actionId == "cmd:rotate_ccw_5")      return rotateSelectedPieces(-5.0);
+        if (actionId == "cmd:rotate_cw_1")       return rotateSelectedPieces(1.0);
+        if (actionId == "cmd:rotate_cw_5")       return rotateSelectedPieces(5.0);
+        if (actionId == "cmd:align_grain")       return alignSelectedPieceToGrainline();
+        if (actionId == "cmd:reset_grain")       return resetSelectedGrainlineCenter();
+        if (actionId == "cmd:copy")              return copySelectedPieces();
+        if (actionId == "cmd:paste")             return pastePieces();
+        if (actionId == "cmd:walk_dir")          return toggleWalkDirection();
+        if (actionId == "cmd:walk_pivot_cw")     return pivotWalkPiece(5.0);
+        if (actionId == "cmd:walk_pivot_ccw")    return pivotWalkPiece(-5.0);
+        if (actionId == "cmd:walk_notch_both")   return addWalkNotch(true, true);
+        if (actionId == "cmd:walk_notch_stat")   return addWalkNotch(true, false);
+        if (actionId == "cmd:walk_notch_move")   return addWalkNotch(false, true);
+        if (actionId == "cmd:solve_constraints") return solveAllConstraints();
+        if (actionId == "cmd:separate_library")  return separateSelectedFromLibrary();
+
+        // UI-owned commands & panels (e.g. preferences '\', undo/redo, panel toggles) -> let MainWindow handle
+        return false;
     }
+
     return false;
 }
 
@@ -3449,10 +4240,1047 @@ std::string ToolManager::activeToolCursorHint() const {
         else if (activeTool_ == ToolId::MeasureDistance) s += "拖动测量两点距离";
         else if (activeTool_ == ToolId::CompareSegments) s += "依次单击两条对比边";
         else if (activeTool_ == ToolId::CreatePleat) s += "单击轮廓边建褶";
+        else if (activeTool_ == ToolId::SeamCornerTool) s += "单击顶点设工业缝角(Shift循环)";
+        else if (activeTool_ == ToolId::MatchSeam) s += (pendingMatchSeamPieceId_ == kInvalidId ? "单击源边/源片" : "单击目标边/目标片");
+        else if (activeTool_ == ToolId::DartPivot) s += (pendingDraftWorld_.empty() ? "单击省尖枢轴或已有省道" : "单击目标轮廓边");
+        else if (activeTool_ == ToolId::DartMulti) s += "单击轮廓边批量生成省道";
+        else if (activeTool_ == ToolId::DartFan) s += (pendingDraftWorld_.empty() ? "单击铰链点" : "单击展省目标，右键完成");
+        else if (activeTool_ == ToolId::PleatMulti) s += "单击轮廓边批量建褶";
+        else if (activeTool_ == ToolId::PleatToggle) s += "单击裁片/褶皱切换开闭褶";
+        else if (activeTool_ == ToolId::NotchAlongSeg) s += "单击轮廓边均布刀口";
+        else if (activeTool_ == ToolId::ButtonAlongSeg) s += "单击轮廓边均布钮位";
+        else if (activeTool_ == ToolId::TracePiece) s += "依次选轮廓边，右键建片";
+        else if (activeTool_ == ToolId::FoldPiece) s += (pendingDraftWorld_.empty() ? "单击折线起点" : "单击折线终点");
+        else if (activeTool_ == ToolId::TrimInternal) s += "单击内部线修剪(Shift连接)";
+        else if (activeTool_ == ToolId::ScalePiece) s += "单击裁片或输入X%/Y%缩放";
+        else if (activeTool_ == ToolId::WalkSegments) s += (multiWalkPhase_ == 0 ? "选移动链(右键确认)" : (multiWalkPhase_ == 1 ? "选固定链开始步行" : "单击固定链走动"));
+        else if (activeTool_ == ToolId::EqualSegments) s += "依次单击多条等长边";
+        else if (activeTool_ == ToolId::PointConnection) s += (pendingConnPieceA_ == kInvalidId ? "单击顶点 A" : "单击跨片顶点 B");
+        else if (activeTool_ == ToolId::SegmentLength) s += "选边后底部输入目标长度";
+        else if (activeTool_ == ToolId::TrackLineTool) s += "单击保存痕迹线(Shift清空)";
+        else if (activeTool_ == ToolId::ChamferCorner) s += "单击顶点切角倒角";
+        else if (activeTool_ == ToolId::SubsegmentMove) s += (subsegStartIdx_ < 0 ? "单击子段起点" : (subsegEndIdx_ < 0 ? "单击子段终点" : "拖动平移(Shift旋转)"));
+        else if (activeTool_ == ToolId::AlignByLine) s += (pendingDraftWorld_.empty() ? "单击参考线起点" : "单击参考线终点");
+        else if (activeTool_ == ToolId::SelectSegment) s += "单击或框选轮廓线段";
+        else if (activeTool_ == ToolId::SelectInternal) s += "单击或框选内部图元";
         else s += "按提示单击画布";
         return s;
     }
     return "选择 (Z) · 框选或单击图元";
+}
+
+// ============================================================================
+// Tier 2 Full 2D Industrial CAD Actions (Tools 48..75 + Constraints & Lock)
+// ============================================================================
+
+bool ToolManager::applySeamCorner(CornerType type, double paramMm) {
+    defaultCornerType = type;
+    defaultSeamCornerParamMm = std::max(0.0, paramMm);
+    const auto& doc = history_.document();
+
+    if (!selection_.points.empty()) {
+        std::map<EntityId, std::vector<EntityId>> byPiece;
+        for (const auto& pr : selection_.points) byPiece[pr.pieceId].push_back(pr.pointId);
+        std::vector<EntityId> affected;
+        for (const auto& [pid, _] : byPiece) affected.push_back(pid);
+
+        bool ok = history_.executeMutation("seam_corner",
+                                           std::string("设置工业缝角：") + cornerTypeNameZh(type),
+                                           affected, [&](PatternDocument& d) {
+            int changed = 0;
+            for (const auto& [pid, ptIds] : byPiece) {
+                if (auto* pc = findPiecePtr(d, pid)) {
+                    for (EntityId ptId : ptIds) {
+                        int idx = findPointIndexById(*pc, ptId);
+                        if (idx >= 0 && setCornerType(*pc, idx, type, defaultSeamCornerParamMm)) {
+                            ++changed;
+                        }
+                    }
+                }
+            }
+            return changed > 0;
+        });
+        if (ok) {
+            rebuildSpatialIndex();
+            setStatus(std::string("已将选中顶点缝角设为【") + cornerTypeNameZh(type) + "】。");
+        }
+        return ok;
+    }
+
+    auto pids = targetPieceIdsForSelection(selection_, doc);
+    if (pids.empty()) return false;
+    bool ok = history_.executeMutation("seam_corner_piece",
+                                       std::string("整片设置工业缝角：") + cornerTypeNameZh(type),
+                                       pids, [&](PatternDocument& d) {
+        int changed = 0;
+        for (EntityId pid : pids) {
+            if (auto* pc = findPiecePtr(d, pid)) {
+                for (int i = 0; i < static_cast<int>(pc->boundary.size()); ++i) {
+                    if (!pc->boundary[i].isCurve && setCornerType(*pc, i, type, defaultSeamCornerParamMm)) {
+                        ++changed;
+                    }
+                }
+            }
+        }
+        return changed > 0;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus(std::string("已将选中裁片角点统一设为【") + cornerTypeNameZh(type) + "】。");
+    }
+    return ok;
+}
+
+bool ToolManager::copySeamBetweenSegments(EntityId srcPieceId, int srcSeg,
+                                          EntityId dstPieceId, int dstSeg) {
+    bool ok = history_.executeMutation("copy_seam", "复制/匹配线段缝份", {dstPieceId}, [&](PatternDocument& d) {
+        const auto* src = findPiecePtr(d, srcPieceId);
+        auto* dst = findPiecePtr(d, dstPieceId);
+        if (!src || !dst) return false;
+        return copySeamAllowance(*src, srcSeg, *dst, dstSeg);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已完成线段缝份复制与匹配。");
+    }
+    return ok;
+}
+
+bool ToolManager::matchSeamBetweenPieces(EntityId srcPieceId, EntityId dstPieceId) {
+    bool ok = history_.executeMutation("match_seam", "整片匹配缝份", {dstPieceId}, [&](PatternDocument& d) {
+        const auto* src = findPiecePtr(d, srcPieceId);
+        auto* dst = findPiecePtr(d, dstPieceId);
+        if (!src || !dst) return false;
+        return matchSeamAllowance(*src, *dst);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已将源裁片缝份参数匹配复制到目标裁片。");
+    }
+    return ok;
+}
+
+bool ToolManager::matchSeamOnSelection() {
+    if (selection_.segments.size() >= 2) {
+        auto it = selection_.segments.begin();
+        SegmentRef a = *it++;
+        SegmentRef b = *it;
+        return copySeamBetweenSegments(a.pieceId, a.segIdx, b.pieceId, b.segIdx);
+    }
+    if (selection_.pieceIds.size() >= 2) {
+        auto it = selection_.pieceIds.begin();
+        EntityId a = *it++;
+        EntityId b = *it;
+        return matchSeamBetweenPieces(a, b);
+    }
+    return false;
+}
+
+bool ToolManager::convertSelectedSeamToInternal() {
+    auto affected = targetPieceIdsForSelection(selection_, history_.document());
+    if (affected.empty()) return false;
+    bool ok = history_.executeMutation("seam_to_internal", "缝份转为内部线", affected, [&](PatternDocument& d) {
+        int changed = 0;
+        for (EntityId pid : affected) {
+            if (auto* pc = findPiecePtr(d, pid); pc && convertSeamToInternal(*pc, d.nextId)) ++changed;
+        }
+        return changed > 0;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已将选中裁片缝份外廓提取为内部线。");
+    }
+    return ok;
+}
+
+bool ToolManager::adjustSelectedSeamForLining(double hemReduceMm, double sideAdjustMm) {
+    auto affected = targetPieceIdsForSelection(selection_, history_.document());
+    if (affected.empty()) return false;
+    bool ok = history_.executeMutation("adjust_seam_lining", "里布缝份自动减缩调整",
+                                       affected, [&](PatternDocument& d) {
+        int changed = 0;
+        for (EntityId pid : affected) {
+            if (auto* pc = findPiecePtr(d, pid); pc && adjustSeamForLining(*pc, hemReduceMm, sideAdjustMm)) {
+                ++changed;
+            }
+        }
+        return changed > 0;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已完成里布缝份调整（下摆 " + formatMm(hemReduceMm) + " / 侧缝 " + formatMm(sideAdjustMm) + " mm）。");
+    }
+    return ok;
+}
+
+int ToolManager::recalculateAllDocumentSeams() {
+    int count = 0;
+    bool ok = history_.executeFullMutation("recalc_all_seams", "重算全部裁片缝份", [&](PatternDocument& d) {
+        count = recalculateAllSeams(d);
+        return count > 0;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已重算全部 " + std::to_string(count) + " 片裁片的缝份轮廓与自交清理。");
+    }
+    return count;
+}
+
+bool ToolManager::createDartWithCapOnSelection(double widthMm, double depthMm, DartFoldDir foldDir) {
+    if (selection_.segments.empty()) return false;
+    defaultDartWidthMm = std::max(2.0, widthMm);
+    defaultDartDepthMm = std::max(5.0, depthMm);
+    defaultDartFoldDir = foldDir;
+    auto sr = *selection_.segments.begin();
+    EntityId did = kInvalidId;
+    bool ok = history_.executeMutation("create_dart_cap", "创建带省帽省道", {sr.pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, sr.pieceId);
+        if (!pc) return false;
+        did = createDartWithCap(*pc, sr.segIdx, 0.5, defaultDartWidthMm, defaultDartDepthMm, foldDir, d.nextId);
+        return did != kInvalidId;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已创建带省帽省道 (宽 " + formatMm(defaultDartWidthMm) + " / 深 " + formatMm(defaultDartDepthMm) + " mm)。");
+    }
+    return ok;
+}
+
+bool ToolManager::createDartByPivotAt(EntityId pieceId, Vec2 pivotWorld,
+                                      int targetSegIdx, double targetT, double openAngleDeg) {
+    defaultDartOpenAngleDeg = openAngleDeg;
+    bool ok = history_.executeMutation("dart_pivot", "枢轴建省", {pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, pieceId);
+        if (!pc) return false;
+        Vec2 pivotLocal = pc->transform.inverseApply(pivotWorld);
+        return createDartByPivot(*pc, pivotLocal, targetSegIdx, targetT, openAngleDeg, d.nextId);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已完成枢轴建省（张开角 " + formatMm(openAngleDeg) + "°）。");
+    }
+    return ok;
+}
+
+bool ToolManager::rotateDartRigidOnPiece(EntityId pieceId, EntityId dartId,
+                                         int targetSegIdx, double targetT, DartFoldDir foldDir) {
+    bool ok = history_.executeMutation("rotate_dart_rigid", "刚体转省", {pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, pieceId);
+        if (!pc) return false;
+        return rotateDartRigid(*pc, dartId, targetSegIdx, targetT, foldDir, d.nextId);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已完成刚体旋转转省并生成新省帽。");
+    }
+    return ok;
+}
+
+bool ToolManager::closeOrReopenDartRigid(EntityId pieceId, EntityId dartId) {
+    bool closedAfter = false;
+    bool ok = history_.executeMutation("toggle_dart_rigid", "收省/展省切换", {pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, pieceId);
+        if (!pc) return false;
+        for (const auto& ds : pc->darts) {
+            if (ds.id == dartId) {
+                if (ds.isClosed) {
+                    closedAfter = false;
+                    return reopenDartRigid(*pc, dartId, d.nextId);
+                } else {
+                    closedAfter = true;
+                    return closeDartRigid(*pc, dartId);
+                }
+            }
+        }
+        return false;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus(closedAfter ? "已收省闭合该省道。" : "已重新展开该省道并重建省帽。");
+    }
+    return ok;
+}
+
+bool ToolManager::createMultipleDartsOnSelection(int count, double widthMm, double depthMm, DartFoldDir foldDir) {
+    if (selection_.segments.empty()) return false;
+    defaultMultiDartCount = std::max(1, count);
+    defaultDartWidthMm = std::max(2.0, widthMm);
+    defaultDartDepthMm = std::max(5.0, depthMm);
+    defaultDartFoldDir = foldDir;
+    auto sr = *selection_.segments.begin();
+    size_t created = 0;
+    bool ok = history_.executeMutation("dart_multi", "批量生成多省道", {sr.pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, sr.pieceId);
+        if (!pc) return false;
+        auto ids = createMultipleDarts(*pc, sr.segIdx, defaultMultiDartCount,
+                                       defaultDartWidthMm, defaultDartDepthMm, foldDir, d.nextId);
+        created = ids.size();
+        return !ids.empty();
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已沿轮廓边批量生成 " + std::to_string(created) + " 条省道。");
+    }
+    return ok;
+}
+
+bool ToolManager::fanSpreadDartsOnPiece(EntityId pieceId, Vec2 hingeWorld,
+                                        const std::vector<Vec2>& slashTargetsWorld, double totalSpreadMm) {
+    if (slashTargetsWorld.empty()) return false;
+    defaultFanSpreadMm = totalSpreadMm;
+    bool ok = history_.executeMutation("dart_fan", "扇形展省(FAN)", {pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, pieceId);
+        if (!pc) return false;
+        Vec2 hingeLocal = pc->transform.inverseApply(hingeWorld);
+        std::vector<Vec2> targetsLocal;
+        targetsLocal.reserve(slashTargetsWorld.size());
+        for (const auto& w : slashTargetsWorld) {
+            targetsLocal.push_back(pc->transform.inverseApply(w));
+        }
+        return fanSpreadDarts(*pc, hingeLocal, targetsLocal, totalSpreadMm, d.nextId);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已完成扇形展省（总展开量 " + formatMm(totalSpreadMm) + " mm）。");
+    }
+    return ok;
+}
+
+bool ToolManager::archAndCutSelectedDart(double archBulgeMm) {
+    const auto& doc = history_.document();
+    auto pids = targetPieceIdsForSelection(selection_, doc);
+    if (pids.empty()) return false;
+    EntityId pid = pids.front();
+    const auto* pc = findPiecePtr(doc, pid);
+    if (!pc || pc->darts.empty()) return false;
+    EntityId dartId = pc->darts.back().id;
+    bool ok = history_.executeMutation("arch_cut_dart", "省道弧化剪省", {pid}, [&](PatternDocument& d) {
+        auto* p = findPiecePtr(d, pid);
+        return p && archAndCutDart(*p, dartId, archBulgeMm, d.nextId);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已完成省道弧化与剪省处理。");
+    }
+    return ok;
+}
+
+bool ToolManager::removeSelectedDartExcess() {
+    const auto& doc = history_.document();
+    auto pids = targetPieceIdsForSelection(selection_, doc);
+    if (pids.empty()) return false;
+    EntityId pid = pids.front();
+    const auto* pc = findPiecePtr(doc, pid);
+    if (!pc || pc->darts.empty()) return false;
+    EntityId dartId = pc->darts.back().id;
+    bool ok = history_.executeMutation("remove_dart_excess", "修剪省余量", {pid}, [&](PatternDocument& d) {
+        auto* p = findPiecePtr(d, pid);
+        return p && removeDartExcess(*p, dartId);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已修剪选中省道多余余量。");
+    }
+    return ok;
+}
+
+bool ToolManager::createPleatWithCapOnSelection(PleatKind kind, double topDepthMm,
+                                                double bottomDepthMm, bool foldRight) {
+    if (selection_.segments.empty()) return false;
+    defaultPleatKind = kind;
+    defaultPleatDepthMm = std::max(1.0, topDepthMm);
+    defaultPleatBottomDepthMm = std::max(0.0, bottomDepthMm);
+    defaultPleatFoldRight = foldRight;
+    auto sr = *selection_.segments.begin();
+    EntityId plId = kInvalidId;
+    bool ok = history_.executeMutation("create_pleat_cap", "创建参数化褶皱与褶帽",
+                                       {sr.pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, sr.pieceId);
+        if (!pc) return false;
+        plId = createPleatWithCap(*pc, sr.segIdx, 0.5, kind, defaultPleatDepthMm,
+                                  defaultPleatBottomDepthMm, foldRight, d.nextId);
+        return plId != kInvalidId;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已创建带褶帽参数化褶皱（上褶深 " + formatMm(defaultPleatDepthMm) + " mm）。");
+    }
+    return ok;
+}
+
+bool ToolManager::createMultiplePleatsOnSelection(int count, PleatKind kind,
+                                                  double depthMm, double spacingMm, bool foldRight) {
+    if (selection_.segments.empty()) return false;
+    defaultMultiPleatCount = std::max(1, count);
+    defaultPleatKind = kind;
+    defaultPleatDepthMm = std::max(1.0, depthMm);
+    defaultPleatSpacingMm = std::max(2.0, spacingMm);
+    defaultPleatFoldRight = foldRight;
+    auto sr = *selection_.segments.begin();
+    size_t created = 0;
+    bool ok = history_.executeMutation("pleat_multi", "批量生成多褶皱", {sr.pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, sr.pieceId);
+        if (!pc) return false;
+        auto ids = createMultiplePleats(*pc, sr.segIdx, defaultMultiPleatCount, kind,
+                                        defaultPleatDepthMm, defaultPleatSpacingMm, foldRight, d.nextId);
+        created = ids.size();
+        return !ids.empty();
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已沿轮廓边批量生成 " + std::to_string(created) + " 个褶皱。");
+    }
+    return ok;
+}
+
+bool ToolManager::toggleSelectedPleat(EntityId pleatId) {
+    const auto& doc = history_.document();
+    auto pids = targetPieceIdsForSelection(selection_, doc);
+    if (pids.empty()) return false;
+    EntityId pid = pids.front();
+    const auto* pc = findPiecePtr(doc, pid);
+    if (!pc || pc->pleats.empty()) return false;
+    EntityId targetPleat = (pleatId != kInvalidId) ? pleatId : pc->pleats.back().id;
+    bool isOpenAfter = true;
+    bool ok = history_.executeMutation("pleat_toggle", "开/闭褶状态切换", {pid}, [&](PatternDocument& d) {
+        auto* p = findPiecePtr(d, pid);
+        if (!p) return false;
+        if (!togglePleatOpenClosed(*p, targetPleat, d.nextId)) return false;
+        for (const auto& pl : p->pleats) {
+            if (pl.id == targetPleat) { isOpenAfter = pl.isOpen; break; }
+        }
+        return true;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus(isOpenAfter ? "已切换为【展开褶】状态（含褶帽轮廓）。" : "已切换为【闭合褶】预览状态。");
+    }
+    return ok;
+}
+
+bool ToolManager::addFullnessTwoEndSlash(EntityId pieceId, Vec2 worldStart, Vec2 worldEnd,
+                                         double spreadStartMm, double spreadEndMm) {
+    bool ok = history_.executeMutation("fullness_two_end", "双端不等量加容位", {pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, pieceId);
+        if (!pc) return false;
+        Vec2 l1 = pc->transform.inverseApply(worldStart);
+        Vec2 l2 = pc->transform.inverseApply(worldEnd);
+        return addFullnessTwoEnd(*pc, l1, l2, spreadStartMm, spreadEndMm, d.nextId);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已完成双端加容位（起点 " + formatMm(spreadStartMm) + " / 终点 " + formatMm(spreadEndMm) + " mm）。");
+    }
+    return ok;
+}
+
+bool ToolManager::addNotchesAlongSelectedSegment(int count, NotchType type, double depthMm, double widthMm,
+                                                 double startMarginMm, double endMarginMm) {
+    if (selection_.segments.empty()) return false;
+    defaultNotchAlongCount = std::max(1, count);
+    auto sr = *selection_.segments.begin();
+    size_t added = 0;
+    bool ok = history_.executeMutation("notch_along_seg", "沿线均布刀口", {sr.pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, sr.pieceId);
+        if (!pc) return false;
+        auto ids = addNotchesAlongSegment(*pc, sr.segIdx, defaultNotchAlongCount, type,
+                                          depthMm, widthMm, startMarginMm, endMarginMm, d.nextId);
+        added = ids.size();
+        return !ids.empty();
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已沿轮廓边均布添加 " + std::to_string(added) + " 个对位刀口。");
+    }
+    return ok;
+}
+
+bool ToolManager::addButtonsAlongSelectedSegment(int count, double radiusMm, double insetMm,
+                                                 double startMarginMm, double endMarginMm) {
+    if (selection_.segments.empty()) return false;
+    defaultButtonAlongCount = std::max(1, count);
+    defaultButtonInsetMm = insetMm;
+    auto sr = *selection_.segments.begin();
+    size_t added = 0;
+    bool ok = history_.executeMutation("button_along_seg", "沿线均布钮位", {sr.pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, sr.pieceId);
+        if (!pc) return false;
+        auto ids = addButtonsAlongSegment(*pc, sr.segIdx, defaultButtonAlongCount, radiusMm,
+                                          insetMm, startMarginMm, endMarginMm, d.nextId);
+        added = ids.size();
+        return !ids.empty();
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已沿轮廓边均布添加 " + std::to_string(added) + " 个钮位钻孔。");
+    }
+    return ok;
+}
+
+bool ToolManager::addTextAlongSelectedSegment(const std::string& text, double fontSizeMm,
+                                              double offsetMm, double t) {
+    if (selection_.segments.empty() || text.empty()) return false;
+    auto sr = *selection_.segments.begin();
+    EntityId tid = kInvalidId;
+    bool ok = history_.executeMutation("text_along_seg", "沿边添加工艺文字", {sr.pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, sr.pieceId);
+        if (!pc) return false;
+        tid = addTextAlongSegment(*pc, sr.segIdx, t, text, fontSizeMm, offsetMm, d.nextId);
+        return tid != kInvalidId;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已沿选定轮廓边添加文字：" + text);
+    }
+    return ok;
+}
+
+bool ToolManager::commitTracePiece() {
+    auto chain = pendingTraceChain_;
+    pendingTraceChain_.clear();
+    preview_.hasRubberBand = false;
+    preview_.rubberPoints.clear();
+    return tracePieceFromChain(chain);
+}
+
+bool ToolManager::tracePieceFromChain(const std::vector<SegmentTarget>& chain) {
+    if (chain.empty()) return false;
+    EntityId newPid = kInvalidId;
+    bool ok = history_.executeFullMutation("trace_piece", "描绘边界建新片", [&](PatternDocument& d) {
+        auto traced = tracePieceFromSegments(d, chain, d.nextId);
+        if (!traced.has_value()) return false;
+        traced->transform.translation += Vec2{40.0, 20.0};
+        newPid = traced->id;
+        d.pieces.push_back(std::move(*traced));
+        return true;
+    });
+    if (ok) {
+        selection_.clear();
+        selection_.pieceIds.insert(newPid);
+        rebuildSpatialIndex();
+        setStatus("已按描绘边界成功提取独立新裁片。");
+    } else {
+        setStatus("描绘线段不足以构成有效闭合区域，请重选。");
+    }
+    return ok;
+}
+
+bool ToolManager::foldPieceAlongTwoPoints(EntityId pieceId, Vec2 worldA, Vec2 worldB, bool foldLeftSide) {
+    EntityId newPid = kInvalidId;
+    bool ok = history_.executeFullMutation("fold_piece", "沿线对折纸样", [&](PatternDocument& d) {
+        const auto* pc = findPiecePtr(d, pieceId);
+        if (!pc) return false;
+        Vec2 lA = pc->transform.inverseApply(worldA);
+        Vec2 lB = pc->transform.inverseApply(worldB);
+        auto folded = foldPieceAlongLine(*pc, lA, lB, foldLeftSide, d.nextId);
+        if (!folded.has_value()) return false;
+        folded->transform.translation += Vec2{50.0, 0.0};
+        newPid = folded->id;
+        d.pieces.push_back(std::move(*folded));
+        return true;
+    });
+    if (ok) {
+        selection_.clear();
+        selection_.pieceIds.insert(newPid);
+        rebuildSpatialIndex();
+        setStatus("已沿折线对折生成对称纸样。");
+    } else {
+        setStatus("折线未有效穿过裁片，请重新拉出对折线。");
+    }
+    return ok;
+}
+
+bool ToolManager::trimSelectedInternal() {
+    if (selection_.internals.empty()) return false;
+    auto ref = *selection_.internals.begin();
+    bool ok = history_.executeMutation("trim_internal", "修剪内部线至边界", {ref.first}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, ref.first);
+        return pc && trimInternalAtBoundary(*pc, ref.second);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已将内部线超出轮廓的部分修剪干净。");
+    }
+    return ok;
+}
+
+bool ToolManager::joinSelectedOpenInternals(double tolMm) {
+    if (selection_.internals.size() < 2) return false;
+    auto it = selection_.internals.begin();
+    auto a = *it++;
+    auto b = *it;
+    if (a.first != b.first) return false;
+    bool ok = history_.executeMutation("join_internals", "连接开放内部线", {a.first}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, a.first);
+        return pc && joinOpenInternals(*pc, a.second, b.second, tolMm);
+    });
+    if (ok) {
+        selection_.internals.clear();
+        selection_.internals.insert(a);
+        rebuildSpatialIndex();
+        setStatus("已将两条开放内部线首尾合并连接。");
+    }
+    return ok;
+}
+
+bool ToolManager::scaleSelectedPieces(double scaleXPercent, double scaleYPercent,
+                                      bool preserveNotches, bool preserveDrills) {
+    auto affected = targetPieceIdsForSelection(selection_, history_.document());
+    if (affected.empty()) return false;
+    defaultScaleXPercent = scaleXPercent;
+    defaultScaleYPercent = scaleYPercent;
+    bool ok = history_.executeMutation("scale_piece",
+                                       "缩水率缩放 " + formatMm(scaleXPercent) + "% × " + formatMm(scaleYPercent) + "%",
+                                       affected, [&](PatternDocument& d) {
+        int changed = 0;
+        for (EntityId pid : affected) {
+            if (auto* pc = findPiecePtr(d, pid);
+                pc && scalePieceWithShrinkage(*pc, scaleXPercent, scaleYPercent, preserveNotches, preserveDrills)) {
+                ++changed;
+            }
+        }
+        return changed > 0;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已完成缩水率缩放（X " + formatMm(scaleXPercent) + "% / Y " + formatMm(scaleYPercent) + "%）。");
+    }
+    return ok;
+}
+
+bool ToolManager::startMultiSegmentWalk(const std::vector<SegmentTarget>& stationaryChain,
+                                        const std::vector<SegmentTarget>& walkingChain) {
+    if (stationaryChain.empty() || walkingChain.empty()) return false;
+    multiWalkStatChain_ = stationaryChain;
+    multiWalkMoveChain_ = walkingChain;
+    multiWalkArcMm_ = 0.0;
+    multiWalkPhase_ = 2;
+    activeTool_ = ToolId::WalkSegments;
+    updateMultiWalkPreview();
+    return preview_.hasWalkGhost;
+}
+
+bool ToolManager::stepMultiSegmentWalk(double deltaArcMm) {
+    if (!isMultiWalkActive()) return false;
+    multiWalkArcMm_ += deltaArcMm;
+    updateMultiWalkPreview();
+    return preview_.hasWalkGhost;
+}
+
+bool ToolManager::addEqualSegmentsConstraintFromSelection(const std::string& name, double tolMm) {
+    if (selection_.segments.size() < 2) return false;
+    std::vector<SegmentTarget> targets;
+    targets.reserve(selection_.segments.size());
+    for (const auto& sr : selection_.segments) {
+        targets.push_back({sr.pieceId, sr.segIdx, false});
+    }
+    return addEqualSegmentsConstraint(targets, name, tolMm);
+}
+
+bool ToolManager::addEqualSegmentsConstraint(const std::vector<SegmentTarget>& targets,
+                                             const std::string& name, double tolMm) {
+    if (targets.size() < 2) return false;
+    EntityId cid = kInvalidId;
+    ConstraintSolveResult solveRes;
+    bool ok = history_.executeFullMutation("equal_segments", "建立相等线段约束", [&](PatternDocument& d) {
+        std::string cname = name.empty()
+                                ? ("等长约束 #" + std::to_string(d.equalConstraints.size() + 1))
+                                : name;
+        cid = addEqualSegmentConstraint(d, cname, targets, tolMm);
+        if (cid == kInvalidId) return false;
+        solveRes = solveConstraints(d, targets.front().pieceId);
+        return true;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已建立相等线段约束（共 " + std::to_string(targets.size()) +
+                  " 段，最大残差 " + formatMm(solveRes.maxResidualMm) + " mm）。");
+    }
+    return ok;
+}
+
+bool ToolManager::addPointConnection(EntityId pieceA, EntityId ptA,
+                                     EntityId pieceB, EntityId ptB, const std::string& name) {
+    if (pieceA == kInvalidId || ptA == kInvalidId || pieceB == kInvalidId || ptB == kInvalidId) return false;
+    EntityId cid = kInvalidId;
+    ConstraintSolveResult solveRes;
+    bool ok = history_.executeFullMutation("point_connection", "建立跨片点连接约束", [&](PatternDocument& d) {
+        std::string cname = name.empty()
+                                ? ("点连接 #" + std::to_string(d.pointConnections.size() + 1))
+                                : name;
+        cid = addPointConnectionConstraint(d, cname, pieceA, ptA, pieceB, ptB);
+        if (cid == kInvalidId) return false;
+        solveRes = solveConstraints(d, pieceA);
+        return true;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已建立跨片点连接约束并自动对齐（残差 " + formatMm(solveRes.maxResidualMm) + " mm）。");
+    }
+    return ok;
+}
+
+bool ToolManager::removeConstraintById(EntityId constraintId) {
+    if (constraintId == kInvalidId) return false;
+    bool ok = history_.executeFullMutation("remove_constraint", "删除跨片约束", [&](PatternDocument& d) {
+        return removeConstraint(d, constraintId);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已删除指定跨片约束。");
+    }
+    return ok;
+}
+
+bool ToolManager::solveAllConstraints(EntityId driverPieceId) {
+    ConstraintSolveResult res;
+    bool ok = history_.executeFullMutation("solve_constraints", "全局求解跨片约束", [&](PatternDocument& d) {
+        if (d.equalConstraints.empty() && d.pointConnections.empty()) return false;
+        res = solveConstraints(d, driverPieceId);
+        return true;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus(std::string("跨片约束求解完成：迭代 ") + std::to_string(res.iterations) +
+                  " 次，最大残差 " + formatMm(res.maxResidualMm) + " mm。");
+    }
+    return ok;
+}
+
+bool ToolManager::setSelectedSegmentLength(double newLengthMm, bool moveEndPoint) {
+    if (selection_.segments.empty() || newLengthMm <= 0.1) return false;
+    auto sr = *selection_.segments.begin();
+    bool ok = history_.executeMutation("segment_length", "精确修改段长至 " + formatMm(newLengthMm) + "mm",
+                                       {sr.pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, sr.pieceId);
+        return pc && setSegmentLengthExact(*pc, sr.segIdx, newLengthMm, moveEndPoint);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已精确修改线段长度为 " + formatMm(newLengthMm) + " mm。");
+    }
+    return ok;
+}
+
+bool ToolManager::saveTrackLineOnSelection(const std::string& label) {
+    auto affected = targetPieceIdsForSelection(selection_, history_.document());
+    if (affected.empty()) return false;
+    bool ok = history_.executeMutation("save_track_line", "保存轮廓痕迹线对比", affected, [&](PatternDocument& d) {
+        int saved = 0;
+        for (EntityId pid : affected) {
+            if (auto* pc = findPiecePtr(d, pid)) {
+                std::string lbl = label.empty()
+                                      ? ("痕迹 #" + std::to_string(pc->trackLines.size() + 1))
+                                      : label;
+                if (savePieceTrackLine(*pc, lbl, d.nextId) != kInvalidId) ++saved;
+            }
+        }
+        return saved > 0;
+    });
+    if (ok) {
+        setStatus("已为选中裁片保存轮廓痕迹线虚影，便于修改前后叠加对比。");
+    }
+    return ok;
+}
+
+bool ToolManager::clearTrackLinesOnSelection() {
+    auto affected = targetPieceIdsForSelection(selection_, history_.document());
+    if (affected.empty()) return false;
+    bool ok = history_.executeMutation("clear_track_lines", "清空轮廓痕迹线", affected, [&](PatternDocument& d) {
+        int cleared = 0;
+        for (EntityId pid : affected) {
+            if (auto* pc = findPiecePtr(d, pid); pc && !pc->trackLines.empty()) {
+                clearPieceTrackLines(*pc);
+                ++cleared;
+            }
+        }
+        return cleared > 0;
+    });
+    if (ok) {
+        setStatus("已清空选中裁片的痕迹线对比快照。");
+    }
+    return ok;
+}
+
+bool ToolManager::chamferSelectedCorner(double cutDistMm) {
+    if (selection_.points.empty() || cutDistMm <= 0.1) return false;
+    defaultChamferDistMm = cutDistMm;
+    auto pr = *selection_.points.begin();
+    bool ok = history_.executeMutation("chamfer_corner", "切角倒角 " + formatMm(cutDistMm) + "mm",
+                                       {pr.pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, pr.pieceId);
+        if (!pc) return false;
+        int idx = findPointIndexById(*pc, pr.pointId);
+        return idx >= 0 && chamferCorner(*pc, idx, cutDistMm, d.nextId);
+    });
+    if (ok) {
+        selection_.points.clear();
+        rebuildSpatialIndex();
+        setStatus("已完成平直切角倒角 (" + formatMm(cutDistMm) + " mm)。");
+    }
+    return ok;
+}
+
+bool ToolManager::moveSelectedSubsegment(EntityId pieceId, int startIdx, int endIdx, Vec2 worldDelta) {
+    bool ok = history_.executeMutation("subsegment_move", "平移轮廓子段", {pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, pieceId);
+        if (!pc) return false;
+        Vec2 localDelta = worldDeltaToLocal(*pc, {0.0, 0.0}, worldDelta);
+        return moveSubsegment(*pc, startIdx, endIdx, localDelta);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已平移轮廓子段 (ΔX " + formatMm(worldDelta.x) + ", ΔY " + formatMm(worldDelta.y) + " mm)。");
+    }
+    return ok;
+}
+
+bool ToolManager::rotateSelectedSubsegment(EntityId pieceId, int startIdx, int endIdx, double deltaDeg) {
+    bool ok = history_.executeMutation("subsegment_rotate", "旋转轮廓子段 " + formatMm(deltaDeg) + "°",
+                                       {pieceId}, [&](PatternDocument& d) {
+        auto* pc = findPiecePtr(d, pieceId);
+        if (!pc || pc->boundary.size() < 2) return false;
+        int n = static_cast<int>(pc->boundary.size());
+        int s = ((startIdx % n) + n) % n;
+        int e = ((endIdx % n) + n) % n;
+        Vec2 pivotLocal = (pc->boundary[s].pos + pc->boundary[e].pos) * 0.5;
+        return rotateSubsegment(*pc, s, e, pivotLocal, deltaDeg);
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已绕子段中点旋转 " + formatMm(deltaDeg) + "°。");
+    }
+    return ok;
+}
+
+bool ToolManager::addSplineSupportPointsOnSelection(double maxBulgeMm) {
+    auto affected = targetPieceIdsForSelection(selection_, history_.document());
+    if (affected.empty()) return false;
+    int added = 0;
+    bool ok = history_.executeMutation("add_spline_support", "曲线加密支撑点", affected, [&](PatternDocument& d) {
+        for (EntityId pid : affected) {
+            if (auto* pc = findPiecePtr(d, pid)) {
+                added += addSplineSupportPoints(*pc, maxBulgeMm, d.nextId);
+            }
+        }
+        return added > 0;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已为选中裁片插入 " + std::to_string(added) + " 个曲线支撑点。");
+    }
+    return ok;
+}
+
+bool ToolManager::alignSelectedPointsByLine(Vec2 worldLineA, Vec2 worldLineB) {
+    if (selection_.points.empty()) {
+        setStatus("沿参考线对齐：请先选择需要对齐的控制点。");
+        return false;
+    }
+    std::map<EntityId, std::vector<EntityId>> byPiece;
+    for (const auto& pr : selection_.points) byPiece[pr.pieceId].push_back(pr.pointId);
+    std::vector<EntityId> affected;
+    for (const auto& [pid, _] : byPiece) affected.push_back(pid);
+
+    int totalAligned = 0;
+    bool ok = history_.executeMutation("align_by_line", "沿参考线对齐控制点", affected, [&](PatternDocument& d) {
+        for (const auto& [pid, ids] : byPiece) {
+            if (auto* pc = findPiecePtr(d, pid)) {
+                Vec2 lA = pc->transform.inverseApply(worldLineA);
+                Vec2 lB = pc->transform.inverseApply(worldLineB);
+                totalAligned += alignPointsByLine(*pc, ids, lA, lB);
+            }
+        }
+        return totalAligned > 0;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已将 " + std::to_string(totalAligned) + " 个控制点沿参考线对齐。");
+    }
+    return ok;
+}
+
+bool ToolManager::addNewPolygonPiece(const std::string& name, int sides, double radiusMm,
+                                     const std::string& fabric, double seamMm,
+                                     std::optional<Vec2> placeAtWorld) {
+    EntityId newPid = kInvalidId;
+    bool ok = history_.executeFullMutation("new_polygon_piece", "新建多边形裁片", [&](PatternDocument& d) {
+        BBox docBox = documentWorldBBox(d);
+        Piece pc = makePolygonPiece(d.nextId, name.empty() ? "多边形裁片" : name,
+                                    std::max(3, sides), std::max(5.0, radiusMm),
+                                    fabric.empty() ? "主布" : fabric, std::max(0.0, seamMm));
+        if (placeAtWorld.has_value()) {
+            pc.transform.translation = *placeAtWorld;
+        } else if (docBox.valid()) {
+            pc.transform.translation = {docBox.maxX + radiusMm + 60.0, docBox.minY + radiusMm};
+        }
+        newPid = pc.id;
+        d.pieces.push_back(std::move(pc));
+        return true;
+    });
+    if (ok) {
+        selection_.clear();
+        selection_.pieceIds.insert(newPid);
+        rebuildSpatialIndex();
+        setStatus("已新建 " + std::to_string(std::max(3, sides)) + " 边形裁片（R=" + formatMm(radiusMm) + " mm）。");
+    }
+    return ok;
+}
+
+bool ToolManager::addNewSectorPiece(const std::string& name, double innerRadiusMm, double outerRadiusMm,
+                                    double sweepDeg, const std::string& fabric, double seamMm,
+                                    std::optional<Vec2> placeAtWorld) {
+    EntityId newPid = kInvalidId;
+    bool ok = history_.executeFullMutation("new_sector_piece", "新建扇形裁片", [&](PatternDocument& d) {
+        BBox docBox = documentWorldBBox(d);
+        Piece pc = makeSectorPiece(d.nextId, name.empty() ? "扇形裁片" : name,
+                                   std::max(0.0, innerRadiusMm), std::max(innerRadiusMm + 10.0, outerRadiusMm),
+                                   std::clamp(sweepDeg, 5.0, 355.0), 24,
+                                   fabric.empty() ? "主布" : fabric, std::max(0.0, seamMm));
+        if (placeAtWorld.has_value()) {
+            pc.transform.translation = *placeAtWorld;
+        } else if (docBox.valid()) {
+            pc.transform.translation = {docBox.maxX + 60.0, docBox.minY};
+        }
+        newPid = pc.id;
+        d.pieces.push_back(std::move(pc));
+        return true;
+    });
+    if (ok) {
+        selection_.clear();
+        selection_.pieceIds.insert(newPid);
+        rebuildSpatialIndex();
+        setStatus("已新建扇形裁片（圆心角 " + formatMm(sweepDeg) + "°）。");
+    }
+    return ok;
+}
+
+bool ToolManager::addNewArcPiece(const std::string& name, double bandWidthMm, double topLengthMm,
+                                 double bottomLengthMm, const std::string& fabric, double seamMm,
+                                 std::optional<Vec2> placeAtWorld) {
+    EntityId newPid = kInvalidId;
+    bool ok = history_.executeFullMutation("new_arc_piece", "新建弧形裁片", [&](PatternDocument& d) {
+        BBox docBox = documentWorldBBox(d);
+        Piece pc = makeArcPiece(d.nextId, name.empty() ? "弧形裁片" : name,
+                                std::max(5.0, bandWidthMm), std::max(10.0, topLengthMm),
+                                std::max(10.0, bottomLengthMm), 20,
+                                fabric.empty() ? "主布" : fabric, std::max(0.0, seamMm));
+        if (placeAtWorld.has_value()) {
+            pc.transform.translation = *placeAtWorld;
+        } else if (docBox.valid()) {
+            pc.transform.translation = {docBox.maxX + 60.0, docBox.minY};
+        }
+        newPid = pc.id;
+        d.pieces.push_back(std::move(pc));
+        return true;
+    });
+    if (ok) {
+        selection_.clear();
+        selection_.pieceIds.insert(newPid);
+        rebuildSpatialIndex();
+        setStatus("已新建弧形裁片（带宽 " + formatMm(bandWidthMm) + " mm）。");
+    }
+    return ok;
+}
+
+bool ToolManager::addNewSpiralPiece(const std::string& name, double turns, double innerRadiusMm,
+                                    double bandWidthMm, const std::string& fabric, double seamMm,
+                                    std::optional<Vec2> placeAtWorld) {
+    EntityId newPid = kInvalidId;
+    bool ok = history_.executeFullMutation("new_spiral_piece", "新建螺旋形裁片", [&](PatternDocument& d) {
+        BBox docBox = documentWorldBBox(d);
+        Piece pc = makeSpiralPiece(d.nextId, name.empty() ? "螺旋裁片" : name,
+                                   std::max(0.25, turns), std::max(5.0, innerRadiusMm),
+                                   std::max(5.0, bandWidthMm), 24,
+                                   fabric.empty() ? "主布" : fabric, std::max(0.0, seamMm));
+        if (placeAtWorld.has_value()) {
+            pc.transform.translation = *placeAtWorld;
+        } else if (docBox.valid()) {
+            pc.transform.translation = {docBox.maxX + 120.0, docBox.minY + 120.0};
+        }
+        newPid = pc.id;
+        d.pieces.push_back(std::move(pc));
+        return true;
+    });
+    if (ok) {
+        selection_.clear();
+        selection_.pieceIds.insert(newPid);
+        rebuildSpatialIndex();
+        setStatus("已新建螺旋形荷叶边裁片（" + formatMm(turns) + " 圈）。");
+    }
+    return ok;
+}
+
+bool ToolManager::addNewGussetPiece(double widthMm, double lengthMm, double topCurveMm,
+                                    const std::string& fabric, std::optional<Vec2> placeAtWorld) {
+    EntityId newPid = kInvalidId;
+    bool ok = history_.executeFullMutation("gusset_tool", "生成插角片", [&](PatternDocument& d) {
+        auto gusset = createGussetPiece(std::max(5.0, widthMm), std::max(10.0, lengthMm),
+                                        topCurveMm, d.nextId, fabric.empty() ? "主布" : fabric);
+        if (!gusset.has_value()) return false;
+        BBox docBox = documentWorldBBox(d);
+        if (placeAtWorld.has_value()) {
+            gusset->transform.translation = *placeAtWorld;
+        } else if (docBox.valid()) {
+            gusset->transform.translation = {docBox.maxX + 60.0, docBox.minY};
+        }
+        newPid = gusset->id;
+        d.pieces.push_back(std::move(*gusset));
+        return true;
+    });
+    if (ok) {
+        selection_.clear();
+        selection_.pieceIds.insert(newPid);
+        rebuildSpatialIndex();
+        setStatus("已生成插角片（宽 " + formatMm(widthMm) + " × 长 " + formatMm(lengthMm) + " mm）。");
+    }
+    return ok;
+}
+
+bool ToolManager::toggleLockSelectedPieces() {
+    auto affected = targetPieceIdsForSelection(selection_, history_.document());
+    if (affected.empty()) {
+        setStatus("请先选择要锁定/解锁的裁片。");
+        return false;
+    }
+    int lockedCount = 0;
+    int unlockedCount = 0;
+    bool ok = history_.executeMutation("toggle_lock_piece", "锁定/解锁裁片", affected, [&](PatternDocument& d) {
+        for (EntityId pid : affected) {
+            if (auto* pc = findPiecePtr(d, pid)) {
+                pc->locked = !pc->locked;
+                if (pc->locked) ++lockedCount;
+                else ++unlockedCount;
+            }
+        }
+        return (lockedCount + unlockedCount) > 0;
+    });
+    if (ok) {
+        if (lockedCount > 0 && unlockedCount == 0) {
+            setStatus("已锁定 " + std::to_string(lockedCount) + " 片裁片（再按 F3 解锁）。");
+        } else if (unlockedCount > 0 && lockedCount == 0) {
+            setStatus("已解锁 " + std::to_string(unlockedCount) + " 片裁片。");
+        } else {
+            setStatus("已切换裁片锁定状态（锁定 " + std::to_string(lockedCount) + " / 解锁 " + std::to_string(unlockedCount) + "）。");
+        }
+    }
+    return ok;
+}
+
+bool ToolManager::separateSelectedFromLibrary() {
+    auto affected = targetPieceIdsForSelection(selection_, history_.document());
+    if (affected.empty()) return false;
+    bool ok = history_.executeFullMutation("separate_library_f9", "从纸样库分离裁片 (F9)", [&](PatternDocument& d) {
+        int changed = 0;
+        for (EntityId pid : affected) {
+            if (separatePieceFromLibrary(d, pid)) ++changed;
+        }
+        return changed > 0;
+    });
+    if (ok) {
+        setStatus("已将选中裁片从纸样库分离为独立裁片 (F9)。");
+    }
+    return ok;
 }
 
 } // namespace pds::tools

@@ -1,4 +1,5 @@
-#include "pds_ui/fluent_theme.hpp"
+﻿#include "pds_ui/fluent_theme.hpp"
+#include "pds_ui/pds_icons.hpp"
 
 #include <QApplication>
 #include <QByteArray>
@@ -134,416 +135,584 @@ public:
     }
 };
 
-QString iconSvgBody(const QString& name, const QString& c) {
-    const QString accent = "#3AA0FF";
-    const QString danger = "#FF6B6B";
-    const QString ok = "#4EC994";
-    const QString warn = "#F2B84B";
+QString classicChromeQss(bool darkTheme) {
+    if (darkTheme) {
+        return QStringLiteral(R"(
+            /* ===== Classic PDS Mode Chrome (Eye-Care Modern Dark) ===== */
+            QMenuBar {
+                background-color: #161B22;
+                border-bottom: 1px solid #303846;
+                color: #E6EAF0;
+                padding: 2px 6px;
+                spacing: 2px;
+                font-size: 12px;
+                font-weight: 500;
+            }
+            QMenuBar::item {
+                background: transparent;
+                color: #DCE3EC;
+                padding: 4px 10px;
+                border-radius: 5px;
+                margin: 1px 1px;
+            }
+            QMenuBar::item:selected {
+                background-color: #2A3444;
+                color: #FFFFFF;
+            }
+            QMenuBar::item:pressed {
+                background-color: #1E3A5F;
+                color: #7CC4FF;
+            }
+            QMenu {
+                background-color: #252B34;
+                border: 1px solid #3F4959;
+                border-radius: 7px;
+                padding: 4px;
+                color: #E6EAF0;
+            }
+            QMenu::item {
+                padding: 5px 22px 5px 26px;
+                border-radius: 4px;
+                color: #E6EAF0;
+            }
+            QMenu::item:selected {
+                background-color: #1E3A5F;
+                color: #FFFFFF;
+            }
+            QMenu::item:disabled {
+                color: #6B7789;
+            }
+            QMenu::separator {
+                height: 1px;
+                background: #3A4454;
+                margin: 4px 8px;
+            }
 
-    if (name == "new_doc") {
-        return QString("<path d='M6 3h8l4 4v14H6V3z' fill='none' stroke='%1' stroke-width='1.7' stroke-linejoin='round'/>"
-                       "<path d='M14 3v4h4' fill='none' stroke='%1' stroke-width='1.7' stroke-linejoin='round'/>"
-                       "<path d='M12 11v6M9 14h6' stroke='%2' stroke-width='1.8' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "import_dxf") {
-        return QString("<path d='M5 4h9l5 5v11H5V4z' fill='none' stroke='%1' stroke-width='1.6' stroke-linejoin='round'/>"
-                       "<path d='M14 4v5h5' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<path d='M12 17V10m0 0l-3 3m3-3l3 3' fill='none' stroke='%2' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "open_file") {
-        return QString("<path d='M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v1H3V7z' fill='%2' fill-opacity='0.22' stroke='%1' stroke-width='1.6' stroke-linejoin='round'/>"
-                       "<path d='M3 10h18l-1.8 9H4.8L3 10z' fill='none' stroke='%1' stroke-width='1.6' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "save") {
-        return QString("<path d='M5 4h11l3 3v13H5V4z' fill='none' stroke='%1' stroke-width='1.7' stroke-linejoin='round'/>"
-                       "<rect x='8' y='4' width='6' height='5' fill='%2' fill-opacity='0.25' stroke='%2' stroke-width='1.3'/>"
-                       "<rect x='8' y='13' width='8' height='7' fill='none' stroke='%1' stroke-width='1.5'/>").arg(c, accent);
-    }
-    if (name == "save_as") {
-        return QString("<path d='M4 4h10l3 3v6m-13-9v15h8' fill='none' stroke='%1' stroke-width='1.6' stroke-linejoin='round'/>"
-                       "<rect x='7' y='4' width='5' height='4' fill='none' stroke='%1' stroke-width='1.3'/>"
-                       "<path d='M14 19l5.5-5.5 2 2L16 21h-2v-2z' fill='%2' fill-opacity='0.25' stroke='%2' stroke-width='1.5' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "sample") {
-        return QString("<rect x='3.5' y='3.5' width='7' height='7' rx='1.5' fill='%2' fill-opacity='0.22' stroke='%2' stroke-width='1.6'/>"
-                       "<rect x='13.5' y='3.5' width='7' height='7' rx='1.5' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<rect x='3.5' y='13.5' width='7' height='7' rx='1.5' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<rect x='13.5' y='13.5' width='7' height='7' rx='1.5' fill='none' stroke='%1' stroke-width='1.6'/>").arg(c, accent);
-    }
-    if (name == "undo") {
-        return QString("<path d='M9 6L4 11l5 5' fill='none' stroke='%1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>"
-                       "<path d='M4 11h10a5 5 0 0 1 0 10h-2' fill='none' stroke='%1' stroke-width='1.8' stroke-linecap='round'/>").arg(c);
-    }
-    if (name == "redo") {
-        return QString("<path d='M15 6l5 5-5 5' fill='none' stroke='%1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>"
-                       "<path d='M20 11H10a5 5 0 0 0 0 10h2' fill='none' stroke='%1' stroke-width='1.8' stroke-linecap='round'/>").arg(c);
-    }
-    if (name == "export_dxf") {
-        return QString("<path d='M5 4h9l5 5v11H5V4z' fill='none' stroke='%1' stroke-width='1.6' stroke-linejoin='round'/>"
-                       "<path d='M12 10v7m0 0l-3-3m3 3l3-3' fill='none' stroke='%2' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/>").arg(c, ok);
-    }
-    if (name == "export_plt") {
-        return QString("<rect x='3' y='7' width='18' height='9' rx='1.5' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<path d='M7 7V3h10v4' fill='none' stroke='%1' stroke-width='1.5'/>"
-                       "<rect x='7' y='13' width='10' height='8' fill='none' stroke='%2' stroke-width='1.5'/>"
-                       "<path d='M9.5 16h5M9.5 18.5h3.5' stroke='%2' stroke-width='1.4' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "fit_all") {
-        return QString("<path d='M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5' fill='none' stroke='%1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>"
-                       "<rect x='8' y='8' width='8' height='8' rx='1' fill='%2' fill-opacity='0.22' stroke='%2' stroke-width='1.5'/>").arg(c, accent);
-    }
-    if (name == "select") {
-        return QString("<path d='M6 3l12 9.5-5.2.9L16 20l-2.6 1.2-3.2-6.5L6 18V3z' fill='%2' fill-opacity='0.22' stroke='%1' stroke-width='1.6' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "move_point") {
-        return QString("<path d='M5 17L17 5' stroke='%1' stroke-width='1.6' stroke-dasharray='2.5 2'/>"
-                       "<circle cx='5.5' cy='17.5' r='2.5' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<circle cx='17.5' cy='5.5' r='3' fill='%2' stroke='%2' stroke-width='1.5'/>").arg(c, accent);
-    }
-    if (name == "multi_move") {
-        return QString("<rect x='3.5' y='3.5' width='14' height='14' rx='1.5' fill='%2' fill-opacity='0.18' stroke='%2' stroke-width='1.5' stroke-dasharray='3 2'/>"
-                       "<circle cx='7.5' cy='7.5' r='1.8' fill='%2'/>"
-                       "<circle cx='13.5' cy='10.5' r='1.8' fill='%2'/>"
-                       "<path d='M16 16l4.5 4.5m0 0v-3.5m0 3.5h-3.5' stroke='%1' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "delete") {
-        return QString("<path d='M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13' fill='none' stroke='%1' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
-                       "<path d='M10 11v5M14 11v5' stroke='%1' stroke-width='1.5' stroke-linecap='round'/>").arg(danger);
-    }
-    if (name == "add_point") {
-        return QString("<path d='M3 16L12 7l9 9' fill='none' stroke='%1' stroke-width='1.7' stroke-linecap='round'/>"
-                       "<circle cx='12' cy='7' r='3' fill='none' stroke='%2' stroke-width='1.8'/>"
-                       "<path d='M12 13v7M8.5 16.5h7' stroke='%2' stroke-width='1.8' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "toggle_curve") {
-        return QString("<path d='M4 18C4 9 11 5 20 6' fill='none' stroke='%2' stroke-width='1.9' stroke-linecap='round'/>"
-                       "<circle cx='12' cy='8.5' r='2.8' fill='none' stroke='%2' stroke-width='1.7'/>"
-                       "<rect x='3' y='16' width='4' height='4' fill='%1'/>").arg(c, accent);
-    }
-    if (name == "arc") {
-        return QString("<path d='M4 18A12 12 0 0 1 20 18' fill='none' stroke='%2' stroke-width='1.9' stroke-linecap='round'/>"
-                       "<circle cx='4' cy='18' r='2' fill='%1'/><circle cx='12' cy='7.5' r='2.2' fill='%2'/><circle cx='20' cy='18' r='2' fill='%1'/>").arg(c, accent);
-    }
-    if (name == "round_corner") {
-        return QString("<path d='M5 19V11a6 6 0 0 1 6-6h8' fill='none' stroke='%2' stroke-width='2' stroke-linecap='round'/>"
-                       "<path d='M5 5h4M5 5v4' fill='none' stroke='%1' stroke-width='1.3' stroke-dasharray='2 2'/>").arg(c, accent);
-    }
-    if (name == "move_prop") {
-        return QString("<path d='M4 18C8 8 16 8 20 18' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<path d='M4 12C8 4 16 4 20 12' fill='none' stroke='%2' stroke-width='1.7' stroke-dasharray='2.5 2'/>"
-                       "<path d='M12 10V5m0 0l-2 2m2-2l2 2' stroke='%2' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "move_parallel") {
-        return QString("<path d='M4 17h16' stroke='%1' stroke-width='1.8' stroke-linecap='round'/>"
-                       "<path d='M4 8h16' stroke='%2' stroke-width='1.8' stroke-linecap='round' stroke-dasharray='3 2'/>"
-                       "<path d='M12 16V9m0 0l-2.5 2.5M12 9l2.5 2.5' stroke='%2' stroke-width='1.5' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "slide_point") {
-        return QString("<path d='M3 16c5-8 13-8 18 0' fill='none' stroke='%1' stroke-width='1.7'/>"
-                       "<circle cx='12' cy='10' r='3' fill='%2'/>"
-                       "<path d='M6 10h2.5M15.5 10H18' stroke='%2' stroke-width='1.6' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "align_points") {
-        return QString("<path d='M4 12h16' stroke='%2' stroke-width='1.7' stroke-dasharray='3 2'/>"
-                       "<circle cx='7' cy='12' r='2.3' fill='%2'/><circle cx='12' cy='12' r='2.3' fill='%2'/><circle cx='17' cy='12' r='2.3' fill='%2'/>").arg(accent);
-    }
-    if (name == "seam") {
-        return QString("<rect x='4' y='4' width='16' height='16' rx='2' fill='none' stroke='%1' stroke-width='1.7'/>"
-                       "<rect x='7.5' y='7.5' width='9' height='9' rx='1' fill='%2' fill-opacity='0.2' stroke='%2' stroke-width='1.6' stroke-dasharray='2.5 1.8'/>").arg(c, accent);
-    }
-    if (name == "internal_seam") {
-        return QString("<rect x='3' y='3' width='18' height='18' rx='2' fill='none' stroke='%1' stroke-width='1.5'/>"
-                       "<rect x='6.5' y='6.5' width='11' height='11' rx='1.5' fill='%2' fill-opacity='0.22' stroke='%2' stroke-width='1.5' stroke-dasharray='2.5 1.8'/>"
-                       "<rect x='9.5' y='9.5' width='5' height='5' rx='0.6' fill='none' stroke='%1' stroke-width='1.3'/>").arg(c, warn);
-    }
-    if (name == "remove_seam") {
-        return QString("<rect x='4' y='4' width='16' height='16' rx='2' fill='none' stroke='%1' stroke-width='1.5' stroke-dasharray='2.5 2'/>"
-                       "<path d='M8 8l8 8M16 8l-8 8' stroke='%2' stroke-width='1.9' stroke-linecap='round'/>").arg(c, danger);
-    }
-    if (name == "swap_sew_cut") {
-        return QString("<path d='M5 8h11m0 0l-3-3m3 3l-3 3' fill='none' stroke='%2' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>"
-                       "<path d='M19 16H8m0 0l3-3m-3 3l3 3' fill='none' stroke='%1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "toggle_sew_cut") {
-        return QString("<rect x='3.5' y='3.5' width='17' height='17' rx='2' fill='none' stroke='%1' stroke-width='1.7'/>"
-                       "<rect x='7.5' y='7.5' width='9' height='9' rx='1' fill='%2' fill-opacity='0.22' stroke='%2' stroke-width='1.5' stroke-dasharray='2.5 1.8'/>"
-                       "<path d='M12 5v2.5M12 16.5V19' stroke='%2' stroke-width='1.5' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "show_seam") {
-        return QString("<path d='M2.5 12S6.5 6 12 6s9.5 6 9.5 6-4 6-9.5 6-9.5-6-9.5-6z' fill='none' stroke='%1' stroke-width='1.7'/>"
-                       "<circle cx='12' cy='12' r='3' fill='%2' fill-opacity='0.25' stroke='%2' stroke-width='1.6'/>").arg(c, accent);
-    }
-    if (name == "notch") {
-        return QString("<path d='M3 14h6l3-6 3 6h6' fill='none' stroke='%1' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'/>"
-                       "<circle cx='12' cy='8' r='1.8' fill='%2'/>").arg(c, warn);
-    }
-    if (name == "notch_point") {
-        return QString("<path d='M3 15h6l3-6 3 6h6' fill='none' stroke='%1' stroke-width='1.8' stroke-linejoin='round'/>"
-                       "<rect x='10' y='13' width='4' height='4' fill='%2'/>").arg(c, accent);
-    }
-    if (name == "drill") {
-        return QString("<circle cx='12' cy='12' r='6.5' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<circle cx='12' cy='12' r='2' fill='%2'/>"
-                       "<path d='M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4' stroke='%1' stroke-width='1.4' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "internal_line") {
-        return QString("<rect x='3.5' y='4.5' width='17' height='15' rx='1.5' fill='none' stroke='%1' stroke-width='1.5'/>"
-                       "<path d='M7 15l10-6' stroke='%2' stroke-width='2' stroke-linecap='round'/>"
-                       "<circle cx='7' cy='15' r='1.6' fill='%2'/><circle cx='17' cy='9' r='1.6' fill='%2'/>").arg(c, accent);
-    }
-    if (name == "parallel_internal") {
-        return QString("<rect x='3.5' y='4.5' width='17' height='15' rx='1.5' fill='none' stroke='%1' stroke-width='1.5'/>"
-                       "<path d='M6.5 9.5h11' stroke='%1' stroke-width='1.5'/>"
-                       "<path d='M6.5 14.5h11' stroke='%2' stroke-width='1.9' stroke-dasharray='3 1.8'/>").arg(c, accent);
-    }
-    if (name == "extend_internal") {
-        return QString("<path d='M19 4v16' stroke='%1' stroke-width='1.8'/>"
-                       "<path d='M4 12h9' stroke='%1' stroke-width='1.8'/>"
-                       "<path d='M13 12h6m0 0l-3-2.5m3 2.5l-3 2.5' stroke='%2' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "internal_circle") {
-        return QString("<rect x='3.5' y='4' width='17' height='16' rx='1.5' fill='none' stroke='%1' stroke-width='1.5'/>"
-                       "<circle cx='12' cy='12' r='5' fill='%2' fill-opacity='0.2' stroke='%2' stroke-width='1.8'/>").arg(c, accent);
-    }
-    if (name == "dart") {
-        return QString("<path d='M4 5h16' stroke='%1' stroke-width='1.8'/>"
-                       "<path d='M7 5l5 14 5-14' fill='%2' fill-opacity='0.2' stroke='%2' stroke-width='1.8' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "pleat") {
-        return QString("<path d='M4 5h16' stroke='%1' stroke-width='1.6'/>"
-                       "<path d='M4 19l4-14 4 14 4-14 4 14' fill='none' stroke='%2' stroke-width='1.7' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "fullness") {
-        return QString("<path d='M12 4v16' stroke='%2' stroke-width='1.5' stroke-dasharray='2.5 2'/>"
-                       "<path d='M4 6l5 12h6l5-12' fill='%2' fill-opacity='0.2' stroke='%1' stroke-width='1.6' stroke-linejoin='round'/>"
-                       "<path d='M8 10H4.5M16 10h3.5' stroke='%2' stroke-width='1.6' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "text") {
-        return QString("<path d='M5 6h14M12 6v13M9 19h6' stroke='%1' stroke-width='1.9' stroke-linecap='round'/>").arg(c);
-    }
-    if (name == "cut") {
-        return QString("<circle cx='6.5' cy='7' r='2.8' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<circle cx='6.5' cy='17' r='2.8' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<path d='M8.8 8.5L20 17M8.8 15.5L20 7' stroke='%2' stroke-width='1.8' stroke-linecap='round'/>").arg(c, danger);
-    }
-    if (name == "cut_internal") {
-        return QString("<rect x='4' y='4' width='16' height='16' rx='1.5' fill='none' stroke='%1' stroke-width='1.5'/>"
-                       "<path d='M4 15L20 9' stroke='%2' stroke-width='2' stroke-dasharray='3 2'/>").arg(c, danger);
-    }
-    if (name == "join") {
-        return QString("<rect x='3' y='5' width='7.5' height='14' rx='1' fill='%2' fill-opacity='0.2' stroke='%1' stroke-width='1.6'/>"
-                       "<rect x='13.5' y='5' width='7.5' height='14' rx='1' fill='%2' fill-opacity='0.2' stroke='%1' stroke-width='1.6'/>"
-                       "<path d='M10.5 12h3' stroke='%2' stroke-width='2.2'/>").arg(c, accent);
-    }
-    if (name == "half_fold") {
-        return QString("<path d='M12 4v16' stroke='%2' stroke-width='1.8' stroke-dasharray='3 2'/>"
-                       "<path d='M12 5h7v14h-7' fill='%2' fill-opacity='0.22' stroke='%1' stroke-width='1.6' stroke-linejoin='round'/>"
-                       "<path d='M12 5H5v14h7' fill='none' stroke='%1' stroke-width='1.2' stroke-dasharray='2 2'/>").arg(c, accent);
-    }
-    if (name == "unfold") {
-        return QString("<path d='M12 4v16' stroke='%1' stroke-width='1.5' stroke-dasharray='3 2'/>"
-                       "<rect x='4' y='6' width='16' height='12' rx='1' fill='%2' fill-opacity='0.2' stroke='%2' stroke-width='1.7'/>").arg(c, accent);
-    }
-    if (name == "build_piece") {
-        return QString("<path d='M5 18V7l7-3 7 3v11l-7 3-7-3z' fill='%1' fill-opacity='0.2' stroke='%1' stroke-width='1.7' stroke-linejoin='round'/>"
-                       "<path d='M12 9v6M9 12h6' stroke='%1' stroke-width='1.8' stroke-linecap='round'/>").arg(accent);
-    }
-    if (name == "rect_piece") {
-        return QString("<rect x='4' y='5' width='16' height='14' rx='1.5' fill='%1' fill-opacity='0.2' stroke='%1' stroke-width='1.8'/>").arg(accent);
-    }
-    if (name == "circle_piece") {
-        return QString("<circle cx='12' cy='12' r='7.5' fill='%1' fill-opacity='0.2' stroke='%1' stroke-width='1.8'/>").arg(accent);
-    }
-    if (name == "cleanup") {
-        return QString("<path d='M4 17l5-5 4 4 7-8' fill='none' stroke='%1' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/>"
-                       "<circle cx='9' cy='12' r='2' fill='%2'/><circle cx='13' cy='16' r='2' fill='%3'/>").arg(c, accent, danger);
-    }
-    if (name == "rotate") {
-        return QString("<path d='M18.5 12a6.5 6.5 0 1 1-2-4.7' fill='none' stroke='%1' stroke-width='1.8' stroke-linecap='round'/>"
-                       "<path d='M16.5 3.5v4h-4' fill='none' stroke='%2' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "flip_h") {
-        return QString("<path d='M12 3v18' stroke='%1' stroke-width='1.5' stroke-dasharray='2.5 2'/>"
-                       "<path d='M4 17L9.5 7v10H4z' fill='%2' fill-opacity='0.28' stroke='%2' stroke-width='1.5' stroke-linejoin='round'/>"
-                       "<path d='M20 17l-5.5-10v10H20z' fill='none' stroke='%1' stroke-width='1.5' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "flip_v") {
-        return QString("<path d='M3 12h18' stroke='%1' stroke-width='1.5' stroke-dasharray='2.5 2'/>"
-                       "<path d='M7 4l10 5.5H7V4z' fill='%2' fill-opacity='0.28' stroke='%2' stroke-width='1.5' stroke-linejoin='round'/>"
-                       "<path d='M7 20l10-5.5H7V20z' fill='none' stroke='%1' stroke-width='1.5' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "grainline") {
-        return QString("<path d='M4 12h16' stroke='%1' stroke-width='1.9' stroke-linecap='round'/>"
-                       "<path d='M7.5 8.5L4 12l3.5 3.5M16.5 8.5L20 12l-3.5 3.5' fill='none' stroke='%1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>").arg(accent);
-    }
-    if (name == "vertical_grain") {
-        return QString("<path d='M12 4v16' stroke='%1' stroke-width='1.9' stroke-linecap='round'/>"
-                       "<path d='M8.5 7.5L12 4l3.5 3.5M8.5 16.5L12 20l3.5-3.5' fill='none' stroke='%1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>").arg(accent);
-    }
-    if (name == "align_grain") {
-        return QString("<path d='M12 4v16' stroke='%2' stroke-width='1.8' stroke-linecap='round'/>"
-                       "<path d='M9 7l3-3 3 3M9 17l3 3 3-3' fill='none' stroke='%2' stroke-width='1.6' stroke-linecap='round'/>"
-                       "<rect x='5' y='8' width='14' height='8' rx='1' fill='none' stroke='%1' stroke-width='1.4'/>").arg(c, accent);
-    }
-    if (name == "reset_grain") {
-        return QString("<path d='M5 12h14' stroke='%1' stroke-width='1.7' stroke-dasharray='3 2'/>"
-                       "<circle cx='12' cy='12' r='3.5' fill='%2' fill-opacity='0.25' stroke='%2' stroke-width='1.6'/>").arg(c, accent);
-    }
-    if (name == "restore_pos") {
-        return QString("<path d='M4 12a8 8 0 1 1 2.4 5.7' fill='none' stroke='%1' stroke-width='1.7' stroke-linecap='round'/>"
-                       "<path d='M4 17.5v-4.5h4.5' fill='none' stroke='%2' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>"
-                       "<circle cx='12' cy='12' r='2' fill='%2'/>").arg(c, accent);
-    }
-    if (name == "measure") {
-        return QString("<rect x='3' y='8' width='18' height='8' rx='1' fill='%2' fill-opacity='0.18' stroke='%1' stroke-width='1.6'/>"
-                       "<path d='M7 8v3.5M10.5 8v2.5M14 8v3.5M17.5 8v2.5' stroke='%2' stroke-width='1.5' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "compare") {
-        return QString("<path d='M4 8h11' stroke='%1' stroke-width='2' stroke-linecap='round'/>"
-                       "<path d='M4 16h16' stroke='%2' stroke-width='2' stroke-linecap='round'/>"
-                       "<circle cx='15' cy='8' r='1.7' fill='%1'/><circle cx='20' cy='16' r='1.7' fill='%2'/>").arg(c, ok);
-    }
-    if (name == "lengths") {
-        return QString("<path d='M4 16L18 6' stroke='%1' stroke-width='1.8'/>"
-                       "<rect x='7' y='11.5' width='12' height='7' rx='2' fill='none' stroke='%2' stroke-width='1.4'/>"
-                       "<path d='M9.5 15h7' stroke='%2' stroke-width='1.5' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "walk") {
-        return QString("<path d='M3 16c4-6 10-6 18 0' fill='none' stroke='%1' stroke-width='1.7'/>"
-                       "<path d='M8 5l7 5-5 4-4-6 2-3z' fill='%2' fill-opacity='0.28' stroke='%2' stroke-width='1.6' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "walk_dir") {
-        return QString("<path d='M5 10h14l-3.5-3.5M19 14H5l3.5 3.5' fill='none' stroke='%1' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/>").arg(accent);
-    }
-    if (name == "diff") {
-        return QString("<rect x='4' y='4' width='11' height='12' rx='1' fill='none' stroke='%1' stroke-width='1.5' stroke-dasharray='2.5 2'/>"
-                       "<rect x='9' y='8' width='11' height='12' rx='1' fill='%2' fill-opacity='0.22' stroke='%2' stroke-width='1.7'/>").arg(warn, accent);
-    }
-    if (name == "nesting") {
-        return QString("<rect x='3' y='4' width='18' height='16' rx='1.5' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<rect x='5' y='6' width='7' height='6' rx='0.8' fill='%2' fill-opacity='0.28' stroke='%2' stroke-width='1.4'/>"
-                       "<rect x='13.2' y='6' width='5.8' height='12' rx='0.8' fill='%3' fill-opacity='0.28' stroke='%3' stroke-width='1.4'/>"
-                       "<rect x='5' y='13.2' width='7' height='4.8' rx='0.8' fill='%4' fill-opacity='0.28' stroke='%4' stroke-width='1.4'/>").arg(c, accent, ok, warn);
-    }
-    if (name == "copy") {
-        return QString("<rect x='8' y='8' width='11' height='12' rx='1.5' fill='%2' fill-opacity='0.2' stroke='%2' stroke-width='1.6'/>"
-                       "<path d='M6 16H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1' fill='none' stroke='%1' stroke-width='1.5'/>").arg(c, accent);
-    }
-    if (name == "paste") {
-        return QString("<rect x='5' y='5' width='14' height='15' rx='1.5' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<rect x='8.5' y='3' width='7' height='4' rx='1' fill='%2' fill-opacity='0.28' stroke='%2' stroke-width='1.5'/>"
-                       "<path d='M8.5 11.5h7M8.5 15h5' stroke='%2' stroke-width='1.5' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "arrange") {
-        return QString("<rect x='3.5' y='3.5' width='7' height='9' rx='1' fill='%2' fill-opacity='0.22' stroke='%2' stroke-width='1.5'/>"
-                       "<rect x='13' y='3.5' width='7.5' height='5' rx='1' fill='none' stroke='%1' stroke-width='1.5'/>"
-                       "<rect x='13' y='11' width='7.5' height='9.5' rx='1' fill='%2' fill-opacity='0.18' stroke='%2' stroke-width='1.5'/>"
-                       "<rect x='3.5' y='15' width='7' height='5.5' rx='1' fill='none' stroke='%1' stroke-width='1.5'/>").arg(c, accent);
-    }
-    if (name == "line_style") {
-        return QString("<path d='M3.5 6.5h17' stroke='%1' stroke-width='1.5' stroke-linecap='round'/>"
-                       "<path d='M3.5 12h3M8.5 12h3M13.5 12h3M18.5 12h2' stroke='%2' stroke-width='1.5' stroke-linecap='round'/>"
-                       "<path d='M3.5 17.5h6M12 17.5h1.5M16 17.5h4.5' stroke='%3' stroke-width='1.5' stroke-linecap='round'/>").arg(c, warn, accent);
-    }
-    if (name == "palette") {
-        return QString("<path d='M12 3a9 9 0 1 0 0 18c1.7 0 2.5-1 2.5-2.2 0-.6-.2-1.1-.6-1.6-.4-.4-.6-1-.6-1.5 0-1.2 1-2.2 2.2-2.2H18a3 3 0 0 0 3-3A8.5 8.5 0 0 0 12 3z' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<circle cx='8' cy='10' r='1.6' fill='%2'/><circle cx='12' cy='7.5' r='1.6' fill='%3'/><circle cx='16' cy='10' r='1.6' fill='%4'/>").arg(c, accent, ok, warn);
-    }
-    if (name == "cursor_hint") {
-        return QString("<path d='M4 4l9 6-4 1-2 4L4 4z' fill='%2' fill-opacity='0.25' stroke='%1' stroke-width='1.5' stroke-linejoin='round'/>"
-                       "<rect x='12' y='13' width='9' height='6' rx='2' fill='none' stroke='%2' stroke-width='1.5'/>"
-                       "<path d='M14.5 16h4' stroke='%2' stroke-width='1.4' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "toolbar_layout") {
-        return QString("<rect x='3' y='4' width='18' height='16' rx='2' fill='none' stroke='%1' stroke-width='1.5'/>"
-                       "<path d='M3 8h18M3 16h18M7 8v8M17 8v8' stroke='%2' stroke-width='1.5'/>").arg(c, accent);
-    }
-    if (name == "collapse_up") {
-        return QString("<path d='M6 15l6-6 6 6' fill='none' stroke='%1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/>").arg(c);
-    }
-    if (name == "expand_down") {
-        return QString("<path d='M6 9l6 6 6-6' fill='none' stroke='%1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/>").arg(c);
-    }
-    if (name == "win_min") {
-        return QString("<path d='M5 12h14' stroke='%1' stroke-width='1.8' stroke-linecap='round'/>").arg(c);
-    }
-    if (name == "win_max") {
-        return QString("<rect x='5.5' y='5.5' width='13' height='13' rx='1.5' fill='none' stroke='%1' stroke-width='1.7'/>").arg(c);
-    }
-    if (name == "win_restore") {
-        return QString("<rect x='5' y='8.5' width='10.5' height='10.5' rx='1.2' fill='none' stroke='%1' stroke-width='1.5'/>"
-                       "<path d='M8.5 8.5V5.5h10.5V16h-3.5' fill='none' stroke='%1' stroke-width='1.5'/>").arg(c);
-    }
-    if (name == "win_close") {
-        return QString("<path d='M6 6l12 12M18 6L6 18' stroke='%1' stroke-width='1.8' stroke-linecap='round'/>").arg(c);
-    }
-    if (name == "help") {
-        return QString("<circle cx='12' cy='12' r='8.5' fill='%1' fill-opacity='0.16' stroke='%1' stroke-width='1.7'/>"
-                       "<path d='M9.5 9.5a2.5 2.5 0 0 1 5 .3c0 1.7-2.5 2-2.5 3.7' fill='none' stroke='%1' stroke-width='1.8' stroke-linecap='round'/>"
-                       "<circle cx='12' cy='17' r='1.1' fill='%1'/>").arg(accent);
-    }
-    if (name == "tour") {
-        return QString("<path d='M12 3l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8L12 3z' fill='%1' fill-opacity='0.24' stroke='%1' stroke-width='1.6' stroke-linejoin='round'/>").arg(accent);
-    }
-    if (name == "keyboard") {
-        return QString("<rect x='3' y='6' width='18' height='12' rx='2' fill='none' stroke='%1' stroke-width='1.6'/>"
-                       "<path d='M7 10h2M11 10h2M15 10h2M7 14h10' stroke='%2' stroke-width='1.6' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "theme_light") {
-        return QString("<circle cx='12' cy='12' r='4.5' fill='%1' fill-opacity='0.24' stroke='%1' stroke-width='1.6'/>"
-                       "<path d='M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8' stroke='%1' stroke-width='1.6' stroke-linecap='round'/>").arg(warn);
-    }
-    if (name == "theme_dark") {
-        return QString("<path d='M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z' fill='%2' fill-opacity='0.24' stroke='%1' stroke-width='1.6' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "history") {
-        return QString("<path d='M4 12a8 8 0 1 0 2.3-5.6L4 8.5' fill='none' stroke='%1' stroke-width='1.7' stroke-linecap='round'/>"
-                       "<path d='M4 4.5v4h4' fill='none' stroke='%1' stroke-width='1.7' stroke-linecap='round'/>"
-                       "<path d='M12 8v4.5l3 1.8' fill='none' stroke='%2' stroke-width='1.7' stroke-linecap='round'/>").arg(c, accent);
-    }
-    if (name == "layers") {
-        return QString("<path d='M12 4l9 4.5-9 4.5-9-4.5L12 4z' fill='%2' fill-opacity='0.22' stroke='%2' stroke-width='1.6' stroke-linejoin='round'/>"
-                       "<path d='M3 12.5l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5' fill='none' stroke='%1' stroke-width='1.5' stroke-linejoin='round'/>").arg(c, accent);
-    }
-    if (name == "brand") {
-        return QString("<rect x='2' y='2' width='20' height='20' rx='5' fill='%1'/>"
-                       "<path d='M7 17V7h5.2a3.3 3.3 0 0 1 0 6.6H9.8' fill='none' stroke='#FFFFFF' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'/>"
-                       "<circle cx='16.5' cy='16.5' r='2' fill='#7CC4FF'/>").arg("#0F6CBD");
-    }
-    return QString("<rect x='4' y='4' width='16' height='16' rx='3' fill='%2' fill-opacity='0.18' stroke='%1' stroke-width='1.6'/>").arg(c, accent);
-}
+            /* 9 Classic PDS Toolbars */
+            QToolBar[classicBar="true"] {
+                background-color: #1E242D;
+                border-bottom: 1px solid #323B48;
+                border-right: 1px solid #2C3440;
+                spacing: 2px;
+                padding: 2px 4px;
+            }
+            QToolBar[classicBar="true"]::handle:horizontal {
+                width: 6px;
+                margin: 4px 2px;
+                border-left: 1px dotted #536073;
+                border-right: 1px dotted #536073;
+            }
+            QToolBar[classicBar="true"]::separator {
+                background-color: #364152;
+                width: 1px;
+                height: 18px;
+                margin: 3px 3px;
+            }
+            QToolButton[classicBtn="true"] {
+                background: transparent;
+                border: 1px solid transparent;
+                border-radius: 5px;
+                padding: 3px;
+                color: #E6EAF0;
+                min-width: 26px;
+                min-height: 26px;
+            }
+            QToolButton[classicBtn="true"]:hover {
+                background-color: #2D3644;
+                border-color: #4A576B;
+            }
+            QToolButton[classicBtn="true"]:pressed,
+            QToolButton[classicBtn="true"]:checked {
+                background-color: #1E3A5F;
+                border-color: #3AA0FF;
+                color: #FFFFFF;
+            }
+            QToolButton[classicBtn="true"]:disabled {
+                color: #5E6877;
+            }
+            QToolButton[classicBtn="true"]::menu-indicator {
+                image: none;
+                width: 0px;
+            }
 
-QPixmap renderSvgPixmap(const QString& svg, int px) {
-    QPixmap pm(px, px);
-    pm.fill(Qt::transparent);
-    QSvgRenderer renderer(svg.toUtf8());
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    renderer.render(&p, QRectF(0, 0, px, px));
-    return pm;
+            /* Prominent Dual-UI Mode Switch Pill */
+            QToolButton[uiSwitchBtn="true"] {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #2B3B5E, stop:1 #3A2C59);
+                border: 1px solid #7C6FF6;
+                border-radius: 12px;
+                padding: 2px 10px;
+                color: #F2F6FC;
+                font-size: 11px;
+                font-weight: 600;
+                min-height: 22px;
+            }
+            QToolButton[uiSwitchBtn="true"]:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #355084, stop:1 #513B7E);
+                border-color: #A78BFA;
+                color: #FFFFFF;
+            }
+            QToolButton[uiSwitchBtn="true"]:pressed {
+                background-color: #1E3A5F;
+                border-color: #3AA0FF;
+            }
+
+            /* Top Horizontal Piece Thumbnail Bar */
+            #PieceBarWidget {
+                background-color: #1A1F27;
+                border-bottom: 1px solid #323B48;
+            }
+            #PieceBarHeader {
+                background-color: #1E242D;
+                border-right: 1px solid #323B48;
+                color: #9AA7B8;
+                font-size: 11px;
+                font-weight: 600;
+            }
+            QFrame[pieceCard="true"] {
+                background-color: #242B35;
+                border: 1px solid #384354;
+                border-radius: 6px;
+            }
+            QFrame[pieceCard="true"]:hover {
+                background-color: #2B3442;
+                border-color: #5C6E86;
+            }
+            QFrame[pieceCard="true"][selected="true"] {
+                background-color: #1E3452;
+                border: 1.5px solid #3AA0FF;
+            }
+            QFrame[pieceCard="true"][inWorkspace="false"] {
+                background-color: #1E232B;
+                border: 1px dashed #475264;
+            }
+
+            /* Classic Professional Dock Widgets */
+            QDockWidget {
+                color: #E6EAF0;
+                font-weight: 600;
+                titlebar-close-icon: none;
+                titlebar-normal-icon: none;
+            }
+            QDockWidget::title {
+                background-color: #1B212A;
+                border-top: 1px solid #323B48;
+                border-bottom: 1px solid #323B48;
+                padding: 5px 10px;
+                text-align: left;
+                color: #DCE3EC;
+                font-size: 11.5px;
+                font-weight: 600;
+            }
+            #ClassicDockBody, #ClassicToolboxDock {
+                background-color: #222831;
+                border-right: 1px solid #343D4B;
+            }
+            QToolButton[accordionHeader="true"] {
+                background-color: #28303B;
+                border: 1px solid #374252;
+                border-radius: 5px;
+                padding: 4px 8px;
+                color: #E6EAF0;
+                font-size: 11.5px;
+                font-weight: 600;
+                text-align: left;
+            }
+            QToolButton[accordionHeader="true"]:hover {
+                background-color: #313B4A;
+                border-color: #4D5C72;
+            }
+            QToolButton[accordionHeader="true"]:checked {
+                background-color: #1E3452;
+                border-color: #3AA0FF;
+                color: #FFFFFF;
+            }
+            QToolButton[toolboxBtn="true"] {
+                background: transparent;
+                border: 1px solid transparent;
+                border-radius: 5px;
+                padding: 3px 5px;
+                color: #DCE3EC;
+                font-size: 11px;
+                text-align: left;
+            }
+            QToolButton[toolboxBtn="true"]:hover {
+                background-color: #2F3846;
+                border-color: #49566A;
+                color: #FFFFFF;
+            }
+            QToolButton[toolboxBtn="true"]:checked {
+                background-color: #1E3A5F;
+                border-color: #3AA0FF;
+                color: #FFFFFF;
+                font-weight: 600;
+            }
+            #FlyoutPopup {
+                background-color: #242B35;
+                border: 1px solid #4A5A70;
+                border-radius: 8px;
+            }
+
+            /* Tables (BOM / POM / Compare / F10 / Constraints) */
+            QTableWidget, QTableView {
+                background-color: #1B2028;
+                alternate-background-color: #212731;
+                border: 1px solid #364152;
+                border-radius: 6px;
+                gridline-color: #2C3543;
+                color: #E6EAF0;
+                selection-background-color: #1E3A5F;
+                selection-color: #FFFFFF;
+                font-size: 11.5px;
+            }
+            QTableWidget::item, QTableView::item {
+                padding: 3px 6px;
+            }
+            QHeaderView::section {
+                background-color: #252C37;
+                color: #B9C4D4;
+                border: none;
+                border-right: 1px solid #343E4D;
+                border-bottom: 1px solid #3A4556;
+                padding: 4px 6px;
+                font-size: 11px;
+                font-weight: 600;
+            }
+            QTableCornerButton::section {
+                background-color: #252C37;
+                border: none;
+                border-bottom: 1px solid #3A4556;
+            }
+            QPlainTextEdit, QTextEdit {
+                background-color: #181D24;
+                border: 1px solid #364152;
+                border-radius: 6px;
+                color: #E6EAF0;
+                selection-background-color: #1E3A5F;
+                font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace;
+                font-size: 11.5px;
+            }
+            QSplitter::handle {
+                background-color: #303846;
+            }
+            QTabWidget::pane {
+                background-color: #222831;
+                border: 1px solid #364152;
+                border-radius: 6px;
+            }
+            QTabBar::tab {
+                background-color: #1B2028;
+                color: #9AA7B8;
+                padding: 5px 11px;
+                border: 1px solid transparent;
+                border-top-left-radius: 5px;
+                border-top-right-radius: 5px;
+                margin-right: 2px;
+                font-size: 11.5px;
+            }
+            QTabBar::tab:selected {
+                background-color: #262E3A;
+                color: #7CC4FF;
+                border-color: #364152;
+                border-bottom: 2px solid #3AA0FF;
+                font-weight: 600;
+            }
+            QTabBar::tab:hover:!selected {
+                background-color: #232A34;
+                color: #E6EAF0;
+            }
+        )");
+    }
+
+    return QStringLiteral(R"(
+        /* ===== Classic PDS Mode Chrome (Crisp Modern Light) ===== */
+        QMenuBar {
+            background-color: #F5F6F8;
+            border-bottom: 1px solid #D5DAE2;
+            color: #1E242B;
+            padding: 2px 6px;
+            spacing: 2px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        QMenuBar::item {
+            background: transparent;
+            color: #242931;
+            padding: 4px 10px;
+            border-radius: 5px;
+            margin: 1px 1px;
+        }
+        QMenuBar::item:selected {
+            background-color: #E3ECF7;
+            color: #0A4D86;
+        }
+        QMenuBar::item:pressed {
+            background-color: #CFE4F7;
+            color: #0A4D86;
+        }
+        QMenu {
+            background-color: #FFFFFF;
+            border: 1px solid #CBD2DC;
+            border-radius: 7px;
+            padding: 4px;
+            color: #1E242B;
+        }
+        QMenu::item {
+            padding: 5px 22px 5px 26px;
+            border-radius: 4px;
+            color: #1E242B;
+        }
+        QMenu::item:selected {
+            background-color: #E5F0FA;
+            color: #0A4D86;
+        }
+        QMenu::item:disabled {
+            color: #9AA3AF;
+        }
+        QMenu::separator {
+            height: 1px;
+            background: #E5E8EE;
+            margin: 4px 8px;
+        }
+
+        /* 9 Classic PDS Toolbars */
+        QToolBar[classicBar="true"] {
+            background-color: #FAFBFD;
+            border-bottom: 1px solid #D8DDE6;
+            border-right: 1px solid #E3E7EE;
+            spacing: 2px;
+            padding: 2px 4px;
+        }
+        QToolBar[classicBar="true"]::handle:horizontal {
+            width: 6px;
+            margin: 4px 2px;
+            border-left: 1px dotted #B6C0CE;
+            border-right: 1px dotted #B6C0CE;
+        }
+        QToolBar[classicBar="true"]::separator {
+            background-color: #D8DDE6;
+            width: 1px;
+            height: 18px;
+            margin: 3px 3px;
+        }
+        QToolButton[classicBtn="true"] {
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 5px;
+            padding: 3px;
+            color: #242931;
+            min-width: 26px;
+            min-height: 26px;
+        }
+        QToolButton[classicBtn="true"]:hover {
+            background-color: #EAF2FB;
+            border-color: #B4D2EE;
+        }
+        QToolButton[classicBtn="true"]:pressed,
+        QToolButton[classicBtn="true"]:checked {
+            background-color: #D4E8FA;
+            border-color: #0F6CBD;
+            color: #0A4D86;
+        }
+        QToolButton[classicBtn="true"]:disabled {
+            color: #A0A8B3;
+        }
+        QToolButton[classicBtn="true"]::menu-indicator {
+            image: none;
+            width: 0px;
+        }
+
+        /* Prominent Dual-UI Mode Switch Pill */
+        QToolButton[uiSwitchBtn="true"] {
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                stop:0 #EEF4FF, stop:1 #F3EDFF);
+            border: 1px solid #7C6FF6;
+            border-radius: 12px;
+            padding: 2px 10px;
+            color: #3730A3;
+            font-size: 11px;
+            font-weight: 600;
+            min-height: 22px;
+        }
+        QToolButton[uiSwitchBtn="true"]:hover {
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                stop:0 #DCE9FF, stop:1 #E7DCFF);
+            border-color: #5B21B6;
+            color: #1E1B4B;
+        }
+
+        /* Top Horizontal Piece Thumbnail Bar */
+        #PieceBarWidget {
+            background-color: #F0F2F6;
+            border-bottom: 1px solid #D5DAE2;
+        }
+        #PieceBarHeader {
+            background-color: #E9EDF3;
+            border-right: 1px solid #D5DAE2;
+            color: #4B5563;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        QFrame[pieceCard="true"] {
+            background-color: #FFFFFF;
+            border: 1px solid #D2D8E1;
+            border-radius: 6px;
+        }
+        QFrame[pieceCard="true"]:hover {
+            background-color: #F4F8FD;
+            border-color: #7DB4E8;
+        }
+        QFrame[pieceCard="true"][selected="true"] {
+            background-color: #E8F3FC;
+            border: 1.5px solid #0F6CBD;
+        }
+        QFrame[pieceCard="true"][inWorkspace="false"] {
+            background-color: #F6F7F9;
+            border: 1px dashed #B8C0CC;
+        }
+
+        /* Classic Professional Dock Widgets */
+        QDockWidget {
+            color: #1E242B;
+            font-weight: 600;
+            titlebar-close-icon: none;
+            titlebar-normal-icon: none;
+        }
+        QDockWidget::title {
+            background-color: #EDF0F5;
+            border-top: 1px solid #D5DAE2;
+            border-bottom: 1px solid #D5DAE2;
+            padding: 5px 10px;
+            text-align: left;
+            color: #242931;
+            font-size: 11.5px;
+            font-weight: 600;
+        }
+        #ClassicDockBody, #ClassicToolboxDock {
+            background-color: #FAFBFD;
+            border-right: 1px solid #D8DDE6;
+        }
+        QToolButton[accordionHeader="true"] {
+            background-color: #EEF1F6;
+            border: 1px solid #D4DAE3;
+            border-radius: 5px;
+            padding: 4px 8px;
+            color: #1E242B;
+            font-size: 11.5px;
+            font-weight: 600;
+            text-align: left;
+        }
+        QToolButton[accordionHeader="true"]:hover {
+            background-color: #E3ECF7;
+            border-color: #9CC2E8;
+        }
+        QToolButton[accordionHeader="true"]:checked {
+            background-color: #DCEBF9;
+            border-color: #0F6CBD;
+            color: #0A4D86;
+        }
+        QToolButton[toolboxBtn="true"] {
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 5px;
+            padding: 3px 5px;
+            color: #242931;
+            font-size: 11px;
+            text-align: left;
+        }
+        QToolButton[toolboxBtn="true"]:hover {
+            background-color: #EAF2FB;
+            border-color: #B4D2EE;
+            color: #0A4D86;
+        }
+        QToolButton[toolboxBtn="true"]:checked {
+            background-color: #D4E8FA;
+            border-color: #0F6CBD;
+            color: #0A4D86;
+            font-weight: 600;
+        }
+        #FlyoutPopup {
+            background-color: #FFFFFF;
+            border: 1px solid #B8C4D4;
+            border-radius: 8px;
+        }
+
+        /* Tables (BOM / POM / Compare / F10 / Constraints) */
+        QTableWidget, QTableView {
+            background-color: #FFFFFF;
+            alternate-background-color: #F7F9FC;
+            border: 1px solid #D5DAE2;
+            border-radius: 6px;
+            gridline-color: #E6EAF0;
+            color: #1E242B;
+            selection-background-color: #D9EBFA;
+            selection-color: #0A4D86;
+            font-size: 11.5px;
+        }
+        QTableWidget::item, QTableView::item {
+            padding: 3px 6px;
+        }
+        QHeaderView::section {
+            background-color: #F0F3F8;
+            color: #3B4452;
+            border: none;
+            border-right: 1px solid #DCE1EA;
+            border-bottom: 1px solid #CFD6E0;
+            padding: 4px 6px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        QTableCornerButton::section {
+            background-color: #F0F3F8;
+            border: none;
+            border-bottom: 1px solid #CFD6E0;
+        }
+        QPlainTextEdit, QTextEdit {
+            background-color: #FFFFFF;
+            border: 1px solid #CFD6E0;
+            border-radius: 6px;
+            color: #1E242B;
+            selection-background-color: #CFE4F7;
+            font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI", monospace;
+            font-size: 11.5px;
+        }
+        QSplitter::handle {
+            background-color: #D5DAE2;
+        }
+        QTabWidget::pane {
+            background-color: #FFFFFF;
+            border: 1px solid #D5DAE2;
+            border-radius: 6px;
+        }
+        QTabBar::tab {
+            background-color: #EEF1F6;
+            color: #556070;
+            padding: 5px 11px;
+            border: 1px solid transparent;
+            border-top-left-radius: 5px;
+            border-top-right-radius: 5px;
+            margin-right: 2px;
+            font-size: 11.5px;
+        }
+        QTabBar::tab:selected {
+            background-color: #FFFFFF;
+            color: #0F6CBD;
+            border-color: #D5DAE2;
+            border-bottom: 2px solid #0F6CBD;
+            font-weight: 600;
+        }
+        QTabBar::tab:hover:!selected {
+            background-color: #E5EAF2;
+            color: #1E242B;
+        }
+    )");
 }
 
 } // namespace
 
 QIcon FluentTheme::makeSvgIcon(const QString& iconName, const QString& colorHex, int sizePx) {
-    static QHash<QString, QIcon> cache;
-    const QString key = QString("%1|%2|%3").arg(iconName, colorHex).arg(sizePx);
-    auto it = cache.find(key);
-    if (it != cache.end()) return it.value();
-
-    const QString svg = QString("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='%1' height='%1'>%2</svg>")
-                            .arg(sizePx)
-                            .arg(iconSvgBody(iconName, colorHex));
-
-    QIcon icon;
-    QPixmap p1 = renderSvgPixmap(svg, sizePx);
-    QPixmap p2 = renderSvgPixmap(svg, sizePx * 2);
-    p2.setDevicePixelRatio(2.0);
-    icon.addPixmap(p1);
-    icon.addPixmap(p2);
-    cache.insert(key, icon);
-    return icon;
+    return PdsIconRegistry::iconWithColor(iconName, colorHex, sizePx);
 }
 
 void FluentTheme::applyToApplication(QApplication* app, bool darkTheme) {
@@ -829,7 +998,7 @@ QString FluentTheme::styleSheet(bool darkTheme) {
             #NestingTabs > QTabBar::tab:selected {
                 background: #2B313B; color: #3AA0FF; font-weight: 600; border-top: 2px solid #3AA0FF;
             }
-        )");
+        )") + classicChromeQss(true);
     } else {
         // Crisp Light theme tuned for native macOS unified titlebar
         return QStringLiteral(R"(
@@ -917,7 +1086,7 @@ QString FluentTheme::styleSheet(bool darkTheme) {
             #BadgeBlue { background: #E5F0FA; color: #0055CC; border: 1px solid #B4D2EE; border-radius: 10px; padding: 1px 8px; font-size: 10.5px; font-weight: 600; }
             #BadgeGreen { background: #DFF6DD; color: #197A31; border: 1px solid #A7E0A3; border-radius: 10px; padding: 1px 8px; font-size: 10.5px; font-weight: 600; }
             #BadgeWarn { background: #FFF4CE; color: #995800; border: 1px solid #F2D675; border-radius: 10px; padding: 1px 8px; font-size: 10.5px; font-weight: 600; }
-        )");
+        )") + classicChromeQss(false);
     }
 #endif
     if (darkTheme) {
@@ -925,12 +1094,12 @@ QString FluentTheme::styleSheet(bool darkTheme) {
             QMainWindow, QDialog {
                 background-color: #242931;
                 color: #E6EAF0;
-                font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "SF Pro Text", "Microsoft YaHei", sans-serif;
+                font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC", "SF Pro Text", sans-serif;
                 font-size: 12px;
             }
             QWidget {
                 color: #E6EAF0;
-                font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "SF Pro Text", "Microsoft YaHei", sans-serif;
+                font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC", "SF Pro Text", sans-serif;
                 font-size: 12px;
             }
             #UnifiedTitleBar {
@@ -1170,18 +1339,19 @@ QString FluentTheme::styleSheet(bool darkTheme) {
             #NestingTabs > QTabBar::tab:selected {
                 background: #2B313B; color: #3AA0FF; font-weight: 600; border-top: 2px solid #3AA0FF;
             }
-        )");
+        )") + classicChromeQss(true);
     }
 
     // Crisp Office 365 Fluent Light Theme
     return QStringLiteral(R"(
         QMainWindow, QDialog, QWidget {
             background-color: #F3F2F1; color: #1B1A19;
-            font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "SF Pro Text", "Microsoft YaHei", sans-serif;
+            font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC", "SF Pro Text", sans-serif;
             font-size: 12px;
         }
         #UnifiedTitleBar { background-color: #0F6CBD; border-bottom: 1px solid #0B5394; min-height: 36px; max-height: 36px; }
-        #DocTitleLabel { color: #FFFFFF; font-weight: 600; font-size: 11.5px; }
+        #UnifiedTitleBar QLabel { background: transparent; color: #FFFFFF; }
+        #DocTitleLabel { background: transparent; color: #FFFFFF; font-weight: 600; font-size: 11.5px; }
         #HeaderSep { background-color: rgba(255,255,255,71); }
         QToolButton[headerBtn="true"] { background: transparent; border: none; color: #FFFFFF; padding: 1px; border-radius: 4px; }
         QToolButton[headerBtn="true"]:hover { background: rgba(255,255,255,46); }
@@ -1245,7 +1415,15 @@ QString FluentTheme::styleSheet(bool darkTheme) {
         #BadgeBlue { background: #E5F0FA; color: #0F6CBD; border: 1px solid #B4D2EE; border-radius: 10px; padding: 1px 8px; font-size: 10.5px; font-weight: 600; }
         #BadgeGreen { background: #DFF6DD; color: #107C10; border: 1px solid #A7E0A3; border-radius: 10px; padding: 1px 8px; font-size: 10.5px; font-weight: 600; }
         #BadgeWarn { background: #FFF4CE; color: #8A5300; border: 1px solid #F2D675; border-radius: 10px; padding: 1px 8px; font-size: 10.5px; font-weight: 600; }
-    )");
+        QScrollBar:vertical { background: transparent; width: 7px; margin: 0; }
+        QScrollBar::handle:vertical { background: #C2C8D1; border-radius: 3px; min-height: 22px; }
+        QScrollBar::handle:vertical:hover { background: #9AA4B2; }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+        QScrollBar:horizontal { background: transparent; height: 6px; margin: 0; }
+        QScrollBar::handle:horizontal { background: #C2C8D1; border-radius: 3px; min-width: 22px; }
+        QScrollBar::handle:horizontal:hover { background: #9AA4B2; }
+        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+    )") + classicChromeQss(false);
 }
 
 } // namespace pds::ui

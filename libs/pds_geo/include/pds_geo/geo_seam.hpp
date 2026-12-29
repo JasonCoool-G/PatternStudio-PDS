@@ -27,4 +27,20 @@ PDS_GEO_API bool setInternalSeam(Piece& piece, EntityId internalId, double width
 PDS_GEO_API bool removeInternalSeam(Piece& piece, EntityId internalId);
 PDS_GEO_API bool toggleInternalSewCutMode(Piece& piece, EntityId internalId);
 
+// Tier 2: 12+ industrial seam corners & self-intersection cleanup kernel
+PDS_GEO_API std::vector<Vec2> cleanSelfIntersectingPolygon(const std::vector<Vec2>& poly, bool keepOuterWinding = true);
+PDS_GEO_API bool polygonHasSelfIntersection(const std::vector<Vec2>& poly, double eps = 1e-5);
+PDS_GEO_API std::vector<Vec2> computeSeamCornerGeometry(
+    const Vec2& baseCorner, const Vec2& prevDir, const Vec2& nextDir,
+    const Vec2& prevOffsetEnd, const Vec2& nextOffsetStart,
+    double prevW, double nextW, CornerType type, double paramMm = 0.0);
+
+PDS_GEO_API bool setCornerType(Piece& piece, int pointIdx, CornerType type, double paramMm = 0.0);
+PDS_GEO_API bool copySeamAllowance(const Piece& src, int srcSegIdx, Piece& dst, int dstSegIdx);
+PDS_GEO_API bool matchSeamAllowance(const Piece& src, Piece& dst);
+PDS_GEO_API bool convertSeamToInternal(Piece& piece, uint64_t& nextId);
+PDS_GEO_API bool adjustSeamForLining(Piece& piece, double hemReduceMm, double sideAdjustMm);
+PDS_GEO_API int recalculateAllSeams(PatternDocument& doc);
+PDS_GEO_API const char* cornerTypeNameZh(CornerType type);
+
 } // namespace pds::geo

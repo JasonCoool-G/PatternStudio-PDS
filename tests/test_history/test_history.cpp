@@ -1,9 +1,12 @@
 #include "pds_history/autosave_guard.hpp"
 #include "pds_history/history_manager.hpp"
 #include "pds_history/project_serializer.hpp"
+#include "pds_geo/geo_constraints.hpp"
 #include "pds_geo/geo_math.hpp"
+#include "pds_geo/geo_measure.hpp"
 #include "pds_geo/geo_ops.hpp"
 #include "pds_geo/geo_seam.hpp"
+#include "pds_geo/geo_workspace.hpp"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -554,6 +557,136 @@ void testPdsCompatRoundTripAndProprietaryDetection() {
     CHECK(untouched.cursor() == 0);
 }
 
+void testTier2FieldsSerializationRoundTrip() {
+    QTemporaryDir tmpDir;
+    CHECK(tmpDir.isValid());
+
+    PatternDocument doc = makeSampleDoc();
+    EntityId p1Id = doc.pieces[0].id;
+    EntityId p2Id = doc.pieces[1].id;
+
+    // Populate all Tier 2 Piece fields
+    doc.pieces[0].notes = "前片领口注意吃势 4mm";
+    doc.pieces[0].inWorkspace = true;
+    EntityId dartId = createDartWithCap(doc.pieces[0], 0, 0.5, 24.0, 90.0, DartFoldDir::TowardsLeg1, doc.nextId);
+    CHECK(dartId != kInvalidId && doc.pieces[0].darts.size() == 1);
+    setCornerType(doc.pieces[0], 0, CornerType::FoldedHem, 12.0);
+    setCornerType(doc.pieces[0], 1, CornerType::Envelope, 6.5);
+    EntityId pleatId = createPleatWithCap(doc.pieces[1], 0, 0.5, PleatKind::Variable, 20.0, 10.0, true, doc.nextId);
+    CHECK(pleatId != kInvalidId && doc.pieces[1].pleats.size() == 1);
+    EntityId tlId = savePieceTrackLine(doc.pieces[0], "初版轮廓", doc.nextId);
+    CHECK(tlId != kInvalidId && doc.pieces[0].trackLines.size() == 1);
+
+    // Populate all Tier 2 Document fields: M24 library & bookmarks, M05 constraints, M27 compare & POM
+    syncInitialLibrary(doc);
+    CHECK(doc.libraryPieces.size() == 2);
+    CHECK(doc.pieces[0].librarySourceId != kInvalidId);
+    EntityId bmId = savePlacementBookmark(doc, "审版位置A");
+    CHECK(bmId != kInvalidId && doc.savedPlacements.size() == 1);
+
+    EntityId eqId = addEqualSegmentConstraint(doc, "侧缝等长", {{p1Id, 1, false}, {p2Id, 3, false}}, 0.25);
+    EntityId ptId = addPointConnectionConstraint(doc, "肩点对接", p1Id, doc.pieces[0].boundary[0].id,
+                                                 p2Id, doc.pieces[1].boundary[0].id);
+    CHECK(eqId != kInvalidId && ptId != kInvalidId);
+
+    CompareLengthGroup cg;
+    cg.id = doc.allocId();
+    cg.name = "前后侧缝对比";
+    cg.plusSegments = {{p1Id, 1, false}};
+    cg.minusSegments = {{p2Id, 3, false}};
+    cg.useSewLine = true;
+    doc.compareGroups.push_back(cg);
+
+    PomMeasurementItem pom;
+    pom.id = doc.allocId();
+    pom.code = "POM-01";
+    pom.nameZh = "后中长";
+    pom.nameEn = "Center Back Length";
+    pom.kind = PomKind::SegmentChain;
+    pom.segments = {{p2Id, 1, false}};
+    pom.targetMm = 450.0;
+    pom.toleranceMm = 2.5;
+    pom.notes = "洗水后量";
+    doc.pomItems.push_back(pom);
+    recomputeAllPomItems(doc);
+
+    HistoryManager hm;
+    hm.reset(doc, "Tier2初始");
+
+    // Verify undo/redo preserves Tier 2 fields via delta mutation
+    CHECK(hm.executeMutation("t2_note", "修改工艺备注", {p1Id}, [p1Id](PatternDocument& d) {
+        Piece* p = findP(d, p1Id);
+        if (!p) return false;
+        p->notes = "更新后的工艺备注";
+        p->inWorkspace = false;
+        return true;
+    }));
+    CHECK(findP(hm.document(), p1Id)->notes == "更新后的工艺备注");
+    CHECK(!findP(hm.document(), p1Id)->inWorkspace);
+    CHECK(hm.undo());
+    CHECK(findP(hm.document(), p1Id)->notes == "前片领口注意吃势 4mm");
+    CHECK(findP(hm.document(), p1Id)->inWorkspace);
+    CHECK(hm.redo());
+
+    auto verifyLoaded = [&](const HistoryManager& loaded) {
+        const auto& ld = loaded.document();
+        CHECK(ld.pieces.size() == 2);
+        const Piece* lp1 = findP(ld, p1Id);
+        const Piece* lp2 = findP(ld, p2Id);
+        CHECK(lp1 != nullptr && lp2 != nullptr);
+        CHECK(lp1->notes == "更新后的工艺备注");
+        CHECK(!lp1->inWorkspace);
+        CHECK(lp1->librarySourceId == doc.pieces[0].librarySourceId);
+        CHECK(std::fabs(lp1->seamCornerParamMm - 6.5) < 1e-4);
+        CHECK(lp1->boundary[0].cornerType == CornerType::FoldedHem);
+        CHECK(lp1->boundary[1].cornerType == CornerType::Envelope);
+        CHECK(lp1->darts.size() == 1);
+        CHECK(lp1->darts[0].id == dartId);
+        CHECK(lp1->darts[0].foldDir == DartFoldDir::TowardsLeg1);
+        CHECK(lp1->darts[0].hasCap);
+        CHECK(lp1->trackLines.size() == 1);
+        CHECK(lp1->trackLines[0].label == "初版轮廓");
+        CHECK(!lp1->trackLines[0].localPolyline.empty());
+
+        CHECK(lp2->pleats.size() == 1);
+        CHECK(lp2->pleats[0].id == pleatId);
+        CHECK(lp2->pleats[0].kind == PleatKind::Variable);
+        CHECK(std::fabs(lp2->pleats[0].topDepthMm - 20.0) < 1e-4);
+        CHECK(std::fabs(lp2->pleats[0].bottomDepthMm - 10.0) < 1e-4);
+
+        CHECK(ld.libraryPieces.size() == 2);
+        CHECK(ld.savedPlacements.size() == 1);
+        CHECK(ld.savedPlacements[0].name == "审版位置A");
+        CHECK(ld.savedPlacements[0].poses.size() == 2);
+        CHECK(ld.equalConstraints.size() == 1);
+        CHECK(ld.equalConstraints[0].name == "侧缝等长");
+        CHECK(ld.equalConstraints[0].targets.size() == 2);
+        CHECK(ld.pointConnections.size() == 1);
+        CHECK(ld.pointConnections[0].name == "肩点对接");
+        CHECK(ld.compareGroups.size() == 1);
+        CHECK(ld.compareGroups[0].name == "前后侧缝对比");
+        CHECK(ld.pomItems.size() == 1);
+        CHECK(ld.pomItems[0].code == "POM-01");
+        CHECK(ld.pomItems[0].nameZh == "后中长");
+        CHECK(std::fabs(ld.pomItems[0].targetMm - 450.0) < 1e-4);
+    };
+
+    // Round-trip 1: .pdsx
+    const std::string pdsxPath = tmpDir.filePath("tier2_full.pdsx").toStdString();
+    std::string err;
+    CHECK(ProjectSerializer::savePdsx(pdsxPath, hm, "", &err));
+    HistoryManager loadedPdsx;
+    CHECK(ProjectSerializer::loadPdsx(pdsxPath, loadedPdsx).ok);
+    verifyLoaded(loadedPdsx);
+
+    // Round-trip 2: .pds via saveProject / loadProjectAuto
+    const std::string pdsPath = tmpDir.filePath("tier2_full.pds").toStdString();
+    CHECK(ProjectSerializer::saveProject(pdsPath, hm, "", &err));
+    HistoryManager loadedPds;
+    CHECK(ProjectSerializer::loadProjectAuto(pdsPath, loadedPds).ok);
+    verifyLoaded(loadedPds);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -568,6 +701,7 @@ int main(int argc, char** argv) {
     testFabricColorsAndInternalSeamPersistence();
     testAutosaveRecovery();
     testPdsCompatRoundTripAndProprietaryDetection();
+    testTier2FieldsSerializationRoundTrip();
 
     if (g_failed == 0) {
         std::cout << "[PASS] test_history: all checks passed!" << std::endl;

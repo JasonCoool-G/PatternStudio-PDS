@@ -130,4 +130,102 @@ PDS_GEO_API ContinuousWalkResult computeContinuousWalkPose(const Piece& stationa
                                                            double ratioMoving = 1.0, double ratioStationary = 1.0,
                                                            double extraPivotRad = 0.0);
 
+// --- Tier 2 M21 省道刚体变换与省帽 ---
+PDS_GEO_API EntityId createDartWithCap(Piece& piece, int segIdx, double t,
+                                       double widthMm, double depthMm,
+                                       DartFoldDir foldDir, uint64_t& nextId);
+PDS_GEO_API bool rotateDartRigid(Piece& piece, EntityId dartId,
+                                 int targetSegIdx, double targetT,
+                                 DartFoldDir foldDir, uint64_t& nextId);
+PDS_GEO_API bool closeDartRigid(Piece& piece, EntityId dartId);
+PDS_GEO_API bool reopenDartRigid(Piece& piece, EntityId dartId, uint64_t& nextId);
+PDS_GEO_API std::vector<EntityId> createMultipleDarts(Piece& piece, int segIdx, int count,
+                                                      double widthMm, double depthMm,
+                                                      DartFoldDir foldDir, uint64_t& nextId);
+PDS_GEO_API bool createDartByPivot(Piece& piece, Vec2 pivotLocal, int targetSegIdx,
+                                   double targetT, double openAngleDeg, uint64_t& nextId);
+PDS_GEO_API bool archAndCutDart(Piece& piece, EntityId dartId, double archBulgeMm, uint64_t& nextId);
+PDS_GEO_API bool fanSpreadDarts(Piece& piece, Vec2 hingeLocal, const std::vector<Vec2>& slashTargets,
+                                double totalSpreadMm, uint64_t& nextId);
+PDS_GEO_API bool removeDartExcess(Piece& piece, EntityId dartId);
+
+// --- Tier 2 M22 刀褶/工字褶/反褶/变量褶与褶帽 + 双端加容位 ---
+PDS_GEO_API EntityId createPleatWithCap(Piece& piece, int segIdx, double t,
+                                        PleatKind kind, double topDepthMm, double bottomDepthMm,
+                                        bool foldRight, uint64_t& nextId);
+PDS_GEO_API std::vector<EntityId> createMultiplePleats(Piece& piece, int segIdx, int count,
+                                                       PleatKind kind, double depthMm,
+                                                       double spacingMm, bool foldRight, uint64_t& nextId);
+PDS_GEO_API bool togglePleatOpenClosed(Piece& piece, EntityId pleatId, uint64_t& nextId);
+PDS_GEO_API bool addFullnessTwoEnd(Piece& piece, Vec2 slashStartLocal, Vec2 slashEndLocal,
+                                   double spreadStartMm, double spreadEndMm, uint64_t& nextId);
+
+// --- Tier 2 M15 参数化原型建片补齐 ---
+PDS_GEO_API Piece makePolygonPiece(uint64_t& nextId, const std::string& name, int sides,
+                                   double radiusMm, const std::string& fabric = "主布", double seamMm = 10.0);
+PDS_GEO_API Piece makeSectorPiece(uint64_t& nextId, const std::string& name, double innerRadiusMm,
+                                  double outerRadiusMm, double sweepDeg, int arcSegs = 24,
+                                  const std::string& fabric = "主布", double seamMm = 10.0);
+PDS_GEO_API Piece makeArcPiece(uint64_t& nextId, const std::string& name, double bandWidthMm,
+                               double topLengthMm, double bottomLengthMm, int arcSegs = 20,
+                               const std::string& fabric = "主布", double seamMm = 10.0);
+PDS_GEO_API Piece makeSpiralPiece(uint64_t& nextId, const std::string& name, double turns,
+                                  double innerRadiusMm, double bandWidthMm, int ptsPerTurn = 24,
+                                  const std::string& fabric = "主布", double seamMm = 10.0);
+
+// --- Tier 2 M16/M17/M18/M19 绘图/修剪/描绘建片/对折/缩水率 ---
+PDS_GEO_API bool trimInternalAtBoundary(Piece& piece, EntityId internalId);
+PDS_GEO_API bool joinOpenInternals(Piece& piece, EntityId idA, EntityId idB, double tolMm = 2.0);
+PDS_GEO_API bool chamferCorner(Piece& piece, int ptIdx, double cutDistMm, uint64_t& nextId);
+PDS_GEO_API bool setSegmentLengthExact(Piece& piece, int segIdx, double newLengthMm, bool moveEndPoint = true);
+PDS_GEO_API int addSplineSupportPoints(Piece& piece, double maxBulgeMm, uint64_t& nextId);
+PDS_GEO_API int alignPointsByLine(Piece& piece, const std::vector<EntityId>& ptIds, Vec2 lineA, Vec2 lineB);
+PDS_GEO_API bool moveSubsegment(Piece& piece, int startIdx, int endIdx, Vec2 localDelta);
+PDS_GEO_API bool rotateSubsegment(Piece& piece, int startIdx, int endIdx, Vec2 pivotLocal, double deltaDeg);
+PDS_GEO_API bool scalePieceWithShrinkage(Piece& piece, double scaleXPercent, double scaleYPercent,
+                                         bool preserveNotches = true, bool preserveDrills = true);
+PDS_GEO_API std::optional<Piece> tracePieceFromSegments(const PatternDocument& doc,
+                                                        const std::vector<SegmentTarget>& chain,
+                                                        uint64_t& nextId);
+PDS_GEO_API std::optional<Piece> foldPieceAlongLine(const Piece& piece, Vec2 lineA, Vec2 lineB,
+                                                    bool foldLeftSide, uint64_t& nextId);
+PDS_GEO_API std::optional<Piece> createGussetPiece(double widthMm, double lengthMm, double topCurveMm,
+                                                   uint64_t& nextId, const std::string& fabric = "主布");
+PDS_GEO_API bool liveMirrorHalfSync(Piece& piece, EntityId editedPointId);
+
+// --- Tier 2 M23 刀口/钮位沿线均布、沿边文字、痕迹线 ---
+PDS_GEO_API std::vector<EntityId> addNotchesAlongSegment(Piece& piece, int segIdx, int count,
+                                                         NotchType type, double depthMm, double widthMm,
+                                                         double startMarginMm, double endMarginMm, uint64_t& nextId);
+PDS_GEO_API std::vector<EntityId> addButtonsAlongSegment(Piece& piece, int segIdx, int count,
+                                                         double radiusMm, double insetMm,
+                                                         double startMarginMm, double endMarginMm, uint64_t& nextId);
+PDS_GEO_API EntityId addTextAlongSegment(Piece& piece, int segIdx, double t, const std::string& text,
+                                         double fontSizeMm, double offsetMm, uint64_t& nextId);
+PDS_GEO_API EntityId savePieceTrackLine(Piece& piece, const std::string& label, uint64_t& nextId);
+PDS_GEO_API void clearPieceTrackLines(Piece& piece);
+
+// --- Tier 2 M26 多段连续步行拼合（Walk Segments）---
+struct MultiWalkResult {
+    bool valid = false;
+    double stationaryTotalMm = 0.0;
+    double walkingTotalMm = 0.0;
+    double walkedArcMm = 0.0;
+    double diffMm = 0.0;
+    double easePercent = 0.0;
+    EntityId activeWalkingPieceId = kInvalidId;
+    Transform2D activeWalkingTransform;
+    Vec2 contactPointWorld;
+    std::vector<Vec2> stationaryChainWorld;
+    std::vector<Vec2> walkingChainWorld;
+};
+
+PDS_GEO_API MultiWalkResult computeMultiSegmentWalkPose(
+    const PatternDocument& doc,
+    const std::vector<SegmentTarget>& stationaryChain,
+    const std::vector<SegmentTarget>& walkingChain,
+    double walkedArcMm, bool clockwise = true,
+    double ratioMoving = 1.0, double ratioStationary = 1.0,
+    bool useSewLine = true);
+
 } // namespace pds::geo

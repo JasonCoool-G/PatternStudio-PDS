@@ -2,6 +2,7 @@
 
 #include "pds_tools/tools_export.hpp"
 #include "pds_tools/selection_filter.hpp"
+#include "pds_tools/shortcut_profile.hpp"
 #include "pds_tools/tool_ids.hpp"
 #include "pds_geo/geo_spatial.hpp"
 #include "pds_history/history_manager.hpp"
@@ -112,6 +113,8 @@ public:
     SelectionState& selection() { return selection_; }
     const SelectionState& selection() const { return selection_; }
     const ToolPreview& preview() const { return preview_; }
+    ShortcutProfileManager& shortcuts() { return shortcuts_; }
+    const ShortcutProfileManager& shortcuts() const { return shortcuts_; }
 
     void rebuildSpatialIndex();
     const pds::geo::SpatialIndex& spatialIndex() const { return spatial_; }
@@ -205,10 +208,117 @@ public:
     bool resetFabricColor(const std::string& fabricType);
     std::string activeToolCursorHint() const;
 
+    // =========================================================================
+    // Tier 2 Full 2D Industrial CAD Actions (Tools 48..75 + Workspace/Lock/Constraints)
+    // =========================================================================
+    // Seam corners & seam utilities
+    bool applySeamCorner(pds::geo::CornerType type, double paramMm = 0.0);
+    bool matchSeamOnSelection();
+    bool copySeamBetweenSegments(pds::geo::EntityId srcPieceId, int srcSeg,
+                                 pds::geo::EntityId dstPieceId, int dstSeg);
+    bool matchSeamBetweenPieces(pds::geo::EntityId srcPieceId, pds::geo::EntityId dstPieceId);
+    bool convertSelectedSeamToInternal();
+    bool adjustSelectedSeamForLining(double hemReduceMm, double sideAdjustMm);
+    int recalculateAllDocumentSeams();
+
+    // Darts with cap, rigid rotation, pivot, multi-dart, fan spread, arch & cut
+    bool createDartWithCapOnSelection(double widthMm, double depthMm,
+                                      pds::geo::DartFoldDir foldDir = pds::geo::DartFoldDir::TowardsLeg1);
+    bool createDartByPivotAt(pds::geo::EntityId pieceId, pds::geo::Vec2 pivotWorld,
+                             int targetSegIdx, double targetT, double openAngleDeg);
+    bool rotateDartRigidOnPiece(pds::geo::EntityId pieceId, pds::geo::EntityId dartId,
+                                int targetSegIdx, double targetT,
+                                pds::geo::DartFoldDir foldDir = pds::geo::DartFoldDir::TowardsLeg1);
+    bool closeOrReopenDartRigid(pds::geo::EntityId pieceId, pds::geo::EntityId dartId);
+    bool createMultipleDartsOnSelection(int count, double widthMm, double depthMm,
+                                        pds::geo::DartFoldDir foldDir = pds::geo::DartFoldDir::TowardsLeg1);
+    bool fanSpreadDartsOnPiece(pds::geo::EntityId pieceId, pds::geo::Vec2 hingeWorld,
+                               const std::vector<pds::geo::Vec2>& slashTargetsWorld, double totalSpreadMm);
+    bool archAndCutSelectedDart(double archBulgeMm = 4.0);
+    bool removeSelectedDartExcess();
+
+    // Pleats with cap, multi-pleat, open/close toggle, two-end fullness
+    bool createPleatWithCapOnSelection(pds::geo::PleatKind kind, double topDepthMm,
+                                       double bottomDepthMm, bool foldRight = true);
+    bool createMultiplePleatsOnSelection(int count, pds::geo::PleatKind kind,
+                                         double depthMm, double spacingMm, bool foldRight = true);
+    bool toggleSelectedPleat(pds::geo::EntityId pleatId = pds::geo::kInvalidId);
+    bool addFullnessTwoEndSlash(pds::geo::EntityId pieceId, pds::geo::Vec2 worldStart,
+                                pds::geo::Vec2 worldEnd, double spreadStartMm, double spreadEndMm);
+
+    // Along-segment notches, buttons & text
+    bool addNotchesAlongSelectedSegment(int count, pds::geo::NotchType type,
+                                        double depthMm, double widthMm,
+                                        double startMarginMm = 15.0, double endMarginMm = 15.0);
+    bool addButtonsAlongSelectedSegment(int count, double radiusMm, double insetMm,
+                                        double startMarginMm = 15.0, double endMarginMm = 15.0);
+    bool addTextAlongSelectedSegment(const std::string& text, double fontSizeMm = 10.0,
+                                     double offsetMm = 8.0, double t = 0.5);
+
+    // Trace piece, fold piece, trim/join internal, shrinkage scale
+    bool commitTracePiece();
+    bool tracePieceFromChain(const std::vector<pds::geo::SegmentTarget>& chain);
+    const std::vector<pds::geo::SegmentTarget>& pendingTraceChain() const { return pendingTraceChain_; }
+    bool foldPieceAlongTwoPoints(pds::geo::EntityId pieceId, pds::geo::Vec2 worldA,
+                                 pds::geo::Vec2 worldB, bool foldLeftSide = true);
+    bool trimSelectedInternal();
+    bool joinSelectedOpenInternals(double tolMm = 2.0);
+    bool scaleSelectedPieces(double scaleXPercent, double scaleYPercent,
+                             bool preserveNotches = true, bool preserveDrills = true);
+
+    // Multi-segment walk
+    bool startMultiSegmentWalk(const std::vector<pds::geo::SegmentTarget>& stationaryChain,
+                               const std::vector<pds::geo::SegmentTarget>& walkingChain);
+    bool stepMultiSegmentWalk(double deltaArcMm);
+    bool isMultiWalkActive() const {
+        return !multiWalkStatChain_.empty() && !multiWalkMoveChain_.empty();
+    }
+
+    // Cross-piece constraints (M05)
+    bool addEqualSegmentsConstraintFromSelection(const std::string& name = "", double tolMm = 0.25);
+    bool addEqualSegmentsConstraint(const std::vector<pds::geo::SegmentTarget>& targets,
+                                    const std::string& name = "", double tolMm = 0.25);
+    bool addPointConnection(pds::geo::EntityId pieceA, pds::geo::EntityId ptA,
+                            pds::geo::EntityId pieceB, pds::geo::EntityId ptB,
+                            const std::string& name = "");
+    bool removeConstraintById(pds::geo::EntityId constraintId);
+    bool solveAllConstraints(pds::geo::EntityId driverPieceId = pds::geo::kInvalidId);
+
+    // Exact segment length, track line, chamfer, subsegment, spline support, align by line
+    bool setSelectedSegmentLength(double newLengthMm, bool moveEndPoint = true);
+    bool saveTrackLineOnSelection(const std::string& label = "");
+    bool clearTrackLinesOnSelection();
+    bool chamferSelectedCorner(double cutDistMm);
+    bool moveSelectedSubsegment(pds::geo::EntityId pieceId, int startIdx, int endIdx, pds::geo::Vec2 worldDelta);
+    bool rotateSelectedSubsegment(pds::geo::EntityId pieceId, int startIdx, int endIdx, double deltaDeg);
+    bool addSplineSupportPointsOnSelection(double maxBulgeMm = 2.0);
+    bool alignSelectedPointsByLine(pds::geo::Vec2 worldLineA, pds::geo::Vec2 worldLineB);
+
+    // Parametric block primitives (Polygon / Sector / Arc / Spiral / Gusset)
+    bool addNewPolygonPiece(const std::string& name, int sides, double radiusMm,
+                            const std::string& fabric = "主布", double seamMm = 10.0,
+                            std::optional<pds::geo::Vec2> placeAtWorld = std::nullopt);
+    bool addNewSectorPiece(const std::string& name, double innerRadiusMm, double outerRadiusMm,
+                           double sweepDeg, const std::string& fabric = "主布", double seamMm = 10.0,
+                           std::optional<pds::geo::Vec2> placeAtWorld = std::nullopt);
+    bool addNewArcPiece(const std::string& name, double bandWidthMm, double topLengthMm,
+                        double bottomLengthMm, const std::string& fabric = "主布", double seamMm = 10.0,
+                        std::optional<pds::geo::Vec2> placeAtWorld = std::nullopt);
+    bool addNewSpiralPiece(const std::string& name, double turns, double innerRadiusMm,
+                           double bandWidthMm, const std::string& fabric = "主布", double seamMm = 10.0,
+                           std::optional<pds::geo::Vec2> placeAtWorld = std::nullopt);
+    bool addNewGussetPiece(double widthMm, double lengthMm, double topCurveMm,
+                           const std::string& fabric = "主布",
+                           std::optional<pds::geo::Vec2> placeAtWorld = std::nullopt);
+
+    // Lock piece (F3 in OptitexNative) & library separation (F9)
+    bool toggleLockSelectedPieces();
+    bool separateSelectedFromLibrary();
+
     // Keyboard shortcut dispatch (returns true if consumed)
     bool handleKeyPress(const std::string& shortcutText);
 
-    // Default tool parameters (editable from property bar)
+    // Default tool parameters (editable from property bar & craft dialogs)
     double defaultSeamMm = 10.0;
     double defaultNotchDepthMm = 4.0;
     double defaultNotchWidthMm = 3.0;
@@ -225,12 +335,49 @@ public:
     double defaultFullnessSpreadMm = 30.0;
     bool skipMovePointDialog = false;
 
+    // Tier 2 default craft parameters
+    pds::geo::CornerType defaultCornerType = pds::geo::CornerType::Miter;
+    double defaultSeamCornerParamMm = 0.0;
+    pds::geo::DartFoldDir defaultDartFoldDir = pds::geo::DartFoldDir::TowardsLeg1;
+    double defaultDartOpenAngleDeg = 12.0;
+    int defaultMultiDartCount = 3;
+    double defaultFanSpreadMm = 40.0;
+    pds::geo::PleatKind defaultPleatKind = pds::geo::PleatKind::Knife;
+    double defaultPleatBottomDepthMm = 20.0;
+    int defaultMultiPleatCount = 3;
+    double defaultPleatSpacingMm = 25.0;
+    bool defaultPleatFoldRight = true;
+    int defaultNotchAlongCount = 3;
+    int defaultButtonAlongCount = 5;
+    double defaultButtonInsetMm = 15.0;
+    double defaultAlongStartMarginMm = 15.0;
+    double defaultAlongEndMarginMm = 15.0;
+    double defaultScaleXPercent = 102.0;
+    double defaultScaleYPercent = 102.0;
+    double defaultChamferDistMm = 12.0;
+    double defaultTargetSegLengthMm = 100.0;
+    int defaultPolygonSides = 6;
+    double defaultPolygonRadiusMm = 80.0;
+    double defaultSectorInnerRadiusMm = 60.0;
+    double defaultSectorOuterRadiusMm = 180.0;
+    double defaultSectorSweepDeg = 90.0;
+    double defaultArcBandWidthMm = 40.0;
+    double defaultArcTopLenMm = 220.0;
+    double defaultArcBottomLenMm = 260.0;
+    double defaultSpiralTurns = 1.5;
+    double defaultSpiralInnerRadiusMm = 40.0;
+    double defaultSpiralBandWidthMm = 45.0;
+    double defaultGussetWidthMm = 70.0;
+    double defaultGussetLengthMm = 140.0;
+    double defaultGussetTopCurveMm = 12.0;
+
 private:
     pds::history::HistoryManager& history_;
     pds::geo::SpatialIndex spatial_;
     bool viewingHiddenSpace_ = false;
     SelectionFilter filter_;
     SelectionState selection_;
+    ShortcutProfileManager shortcuts_;
     ToolId activeTool_ = ToolId::Select;
     ToolId previousTool_ = ToolId::Select;
     ToolPreview preview_;
@@ -287,10 +434,35 @@ private:
     // Copy/Paste clipboard for pieces (Ctrl+C / Ctrl+V)
     std::vector<pds::geo::Piece> clipboardPieces_;
 
+    // Tier 2 interactive state machines
+    pds::geo::EntityId pendingMatchSeamPieceId_ = pds::geo::kInvalidId;
+    int pendingMatchSeamSegIdx_ = -1;
+
+    pds::geo::EntityId pendingPivotDartPieceId_ = pds::geo::kInvalidId;
+    pds::geo::EntityId pendingPivotDartId_ = pds::geo::kInvalidId;
+
+    std::vector<pds::geo::SegmentTarget> pendingTraceChain_;
+
+    std::vector<pds::geo::SegmentTarget> multiWalkMoveChain_;
+    std::vector<pds::geo::SegmentTarget> multiWalkStatChain_;
+    double multiWalkArcMm_ = 0.0;
+    int multiWalkPhase_ = 0; // 0=pick moving chain, 1=pick stationary chain, 2=walking
+
+    std::vector<pds::geo::SegmentTarget> pendingConstraintSegs_;
+    pds::geo::EntityId pendingConnPieceA_ = pds::geo::kInvalidId;
+    pds::geo::EntityId pendingConnPtA_ = pds::geo::kInvalidId;
+
+    pds::geo::EntityId subsegPieceId_ = pds::geo::kInvalidId;
+    int subsegStartIdx_ = -1;
+    int subsegEndIdx_ = -1;
+
     void clearWalkState();
+    void clearTier2PendingState();
     void updateWalkPreview();
+    void updateMultiWalkPreview();
     void updateHoverPreview(pds::geo::Vec2 worldPos, double hitRadiusMm);
     void clearHoverPreview();
+    bool executeOneShotTool(ToolId id);
 
     // Dart transfer state
     pds::geo::EntityId pendingDartPieceId_ = pds::geo::kInvalidId;

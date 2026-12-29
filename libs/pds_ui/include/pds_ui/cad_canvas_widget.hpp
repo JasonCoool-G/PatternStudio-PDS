@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pds_ui/ui_export.hpp"
+#include "pds_ui/classic_docks.hpp"
 #include "pds_ui/line_style_dialog.hpp"
 #include "pds_geo/pattern_model.hpp"
 #include "pds_history/history_manager.hpp"
@@ -45,6 +46,9 @@ public:
 
     void setLineStyleConfig(const CadLineStyleConfig& cfg);
     const CadLineStyleConfig& lineStyleConfig() const { return lineStyleConfig_; }
+    void setViewVisibilityFlags(const ViewVisibilityFlags& flags);
+    const ViewVisibilityFlags& viewVisibilityFlags() const { return viewFlags_; }
+    void setHighlightedSegments(const std::vector<pds::geo::SegmentTarget>& targets);
     void setSyntheticCursorPos(const QPointF& screenPos);
     void clearSyntheticCursorPos();
 
@@ -111,6 +115,7 @@ private:
     void drawOriginalDiffOverlay(QPainter& p, const pds::geo::BBox& viewWorld);
     void drawPiece(QPainter& p, const pds::geo::Piece& piece, const CachedPiece& cache, bool selectedPiece);
     void drawPieceDetails(QPainter& p, const pds::geo::Piece& piece, const CachedPiece& cache);
+    void drawConstraintsOverlay(QPainter& p, const pds::geo::BBox& viewWorld);
     void drawToolOverlays(QPainter& p);
     void drawSeamLegend(QPainter& p);
     void drawCursorToolCompanion(QPainter& p);
@@ -132,6 +137,8 @@ private:
     bool showSegLengths_ = false;
     bool showOriginalDiff_ = false;
     bool showCursorToolHint_ = true;
+    ViewVisibilityFlags viewFlags_;
+    std::vector<pds::geo::SegmentTarget> highlightedSegments_;
     CadLineStyleConfig lineStyleConfig_ = CadLineStyleConfig::autoCadFine();
     bool cursorInside_ = false;
     bool hasSyntheticCursor_ = false;

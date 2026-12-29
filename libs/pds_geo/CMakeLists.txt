@@ -4,6 +4,9 @@ add_library(pds_geo SHARED
     src/geo_seam.cpp
     src/geo_ops.cpp
     src/geo_spatial.cpp
+    src/geo_constraints.cpp
+    src/geo_workspace.cpp
+    src/geo_measure.cpp
 )
 
 target_include_directories(pds_geo PUBLIC

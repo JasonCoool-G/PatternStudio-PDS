@@ -1,10 +1,15 @@
 add_library(pds_ui SHARED
     include/pds_ui/ui_export.hpp
     include/pds_ui/ui_animations.hpp
+    include/pds_ui/pds_icons.hpp
     include/pds_ui/fluent_theme.hpp
     include/pds_ui/cad_canvas_widget.hpp
     include/pds_ui/fluent_ribbon.hpp
     include/pds_ui/catia_toolbars.hpp
+    include/pds_ui/classic_chrome.hpp
+    include/pds_ui/piece_bar_widget.hpp
+    include/pds_ui/classic_docks.hpp
+    include/pds_ui/preferences_dialog.hpp
     include/pds_ui/left_toolbox.hpp
     include/pds_ui/walk_options_dialog.hpp
     include/pds_ui/move_point_dialog.hpp
@@ -14,10 +19,15 @@ add_library(pds_ui SHARED
     include/pds_ui/nesting_dialog.hpp
     include/pds_ui/main_window.hpp
     src/ui_animations.cpp
+    src/pds_icons.cpp
     src/fluent_theme.cpp
     src/cad_canvas_widget.cpp
     src/fluent_ribbon.cpp
     src/catia_toolbars.cpp
+    src/classic_chrome.cpp
+    src/piece_bar_widget.cpp
+    src/classic_docks.cpp
+    src/preferences_dialog.cpp
     src/left_toolbox.cpp
     src/walk_options_dialog.cpp
     src/move_point_dialog.cpp
@@ -46,6 +56,7 @@ target_link_libraries(pds_ui PUBLIC
     pds_io
     pds_nesting
     pds_tools
+    pds_batch
     pds_guide
     Qt6::Core
     Qt6::Gui

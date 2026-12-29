@@ -1,8 +1,13 @@
+#include "pds_io/csv_report_exporter.hpp"
 #include "pds_io/dxf_exporter.hpp"
 #include "pds_io/dxf_importer.hpp"
+#include "pds_io/dxf_layer_table.hpp"
+#include "pds_io/pdf_exporter.hpp"
 #include "pds_io/plt_exporter.hpp"
 #include "pds_io/sample_patterns.hpp"
+#include "pds_io/svg_exporter.hpp"
 #include "pds_geo/geo_math.hpp"
+#include "pds_geo/geo_measure.hpp"
 #include "pds_geo/geo_seam.hpp"
 
 #include <cmath>
@@ -326,6 +331,147 @@ void testAamaSeamInferenceAfterMove() {
     CHECK(std::fabs((fw1 - fw0) - 15.0) < 0.05);
 }
 
+void testSvgPdfCsvAndLayerTableTier2() {
+    PatternDocument doc = SamplePatterns::loadSample(1); // Classic Shirt
+    // Add POM item & compare group for rich tech-pack export
+    if (doc.pieces.size() >= 2) {
+        PomMeasurementItem pom;
+        pom.id = doc.allocId();
+        pom.code = "POM-01";
+        pom.nameZh = "衣长";
+        pom.nameEn = "Body Length";
+        pom.kind = PomKind::SegmentChain;
+        pom.segments = {{doc.pieces[0].id, 1, false}};
+        pom.targetMm = segmentArcLength(doc.pieces[0], 1);
+        pom.toleranceMm = 3.0;
+        doc.pomItems.push_back(pom);
+
+        CompareLengthGroup cg;
+        cg.id = doc.allocId();
+        cg.name = "前后侧缝";
+        cg.plusSegments = {{doc.pieces[0].id, 1, false}};
+        cg.minusSegments = {{doc.pieces[1].id, 1, false}};
+        doc.compareGroups.push_back(cg);
+        recomputeAllPomItems(doc);
+    }
+
+    auto tmpDir = std::filesystem::temp_directory_path() / u8"pds_tier2_io_qa";
+    std::error_code ec;
+    std::filesystem::create_directories(tmpDir, ec);
+    auto toU8 = [](const std::filesystem::path& p) {
+        auto u = p.u8string();
+        return std::string(reinterpret_cast<const char*>(u.data()), u.size());
+    };
+
+    // 1. SVG Vector Exporter (document + techpack)
+    {
+        SvgExportOptions sOpts;
+        sOpts.includeSeamOutline = true;
+        sOpts.includeNotches = true;
+        sOpts.includeLegendAndScaleBar = true;
+        std::string svgStr = SvgExporter::exportDocumentToString(doc, sOpts);
+        CHECK(svgStr.find("<?xml") != std::string::npos);
+        CHECK(svgStr.find("<svg") != std::string::npos);
+        CHECK(svgStr.find("viewBox=") != std::string::npos);
+        CHECK(svgStr.find("</svg>") != std::string::npos);
+        CHECK(svgStr.find("<path") != std::string::npos || svgStr.find("<polygon") != std::string::npos);
+
+        std::string tpSvg = SvgExporter::exportTechPackSvgToString(doc, sOpts);
+        CHECK(tpSvg.find("<svg") != std::string::npos && tpSvg.find("</svg>") != std::string::npos);
+
+        std::string err;
+        auto svgFile = tmpDir / u8"pattern_export.svg";
+        auto tpSvgFile = tmpDir / u8"techpack_export.svg";
+        CHECK(SvgExporter::exportDocument(toU8(svgFile), doc, sOpts, &err));
+        CHECK(SvgExporter::exportTechPackSvg(toU8(tpSvgFile), doc, sOpts, &err));
+        CHECK(std::filesystem::file_size(svgFile, ec) > 1000);
+        CHECK(std::filesystem::file_size(tpSvgFile, ec) > 1000);
+    }
+
+    // 2. Pure C++ Vector PDF 1.4 Exporter (1:1 multi-page tiling + single-page fit + A4 TechPack)
+    {
+        PdfPatternOptions tileOpts;
+        tileOpts.pageSize = PdfPageSize::A4;
+        tileOpts.trueScale1To1 = true;
+        tileOpts.drawTileMarks = true;
+        tileOpts.drawCalibrationSquare = true;
+        std::string pdf1to1 = PdfExporter::exportPatternPdfToBytes(doc, tileOpts);
+        CHECK(pdf1to1.rfind("%PDF-1.4", 0) == 0);
+        CHECK(pdf1to1.find("xref") != std::string::npos);
+        CHECK(pdf1to1.find("trailer") != std::string::npos);
+        CHECK(pdf1to1.find("%%EOF") != std::string::npos);
+        // Count "/Type /Page" (not "/Type /Pages") -> shirt at 1:1 on A4 MUST tile across multiple pages!
+        int pageCount = 0;
+        size_t pos = 0;
+        while ((pos = pdf1to1.find("/Type /Page", pos)) != std::string::npos) {
+            if (pos + 11 >= pdf1to1.size() || pdf1to1[pos + 11] != 's') {
+                ++pageCount;
+            }
+            pos += 11;
+        }
+        std::cout << "[INFO] Pure C++ PDF 1:1 A4 tiled pages = " << pageCount
+                  << ", bytes = " << pdf1to1.size() << std::endl;
+        CHECK(pageCount >= 2);
+
+        PdfPatternOptions fitOpts = tileOpts;
+        fitOpts.trueScale1To1 = false;
+        std::string err;
+        auto pdfFitFile = tmpDir / u8"pattern_fit.pdf";
+        CHECK(PdfExporter::exportPatternPdf(toU8(pdfFitFile), doc, fitOpts, &err));
+        CHECK(std::filesystem::file_size(pdfFitFile, ec) > 500);
+
+        PdfTechPackOptions tpOpts;
+        tpOpts.companyName = "PatternStudio QA";
+        auto pdfTpFile = tmpDir / u8"techpack_a4.pdf";
+        CHECK(PdfExporter::exportTechPackPdf(toU8(pdfTpFile), doc, tpOpts, &err));
+        std::string tpBytes = PdfExporter::exportTechPackPdfToBytes(doc, tpOpts);
+        CHECK(tpBytes.rfind("%PDF-1.4", 0) == 0);
+        CHECK(tpBytes.find("POM-01") != std::string::npos);
+        CHECK(tpBytes.find("%%EOF") != std::string::npos);
+        CHECK(std::filesystem::file_size(pdfTpFile, ec) > 1000);
+    }
+
+    // 3. UTF-8 BOM CSV Report Exporter (BOM, POM, Full TechPack)
+    {
+        std::string bom = CsvReportExporter::exportBomCsvToString(doc);
+        CHECK(bom.size() > 50);
+        CHECK(static_cast<unsigned char>(bom[0]) == 0xEF &&
+              static_cast<unsigned char>(bom[1]) == 0xBB &&
+              static_cast<unsigned char>(bom[2]) == 0xBF);
+        CHECK(bom.find(doc.pieces[0].name) != std::string::npos);
+
+        std::string pom = CsvReportExporter::exportPomCsvToString(doc);
+        CHECK(pom.find("POM-01") != std::string::npos);
+        CHECK(pom.find("PASS") != std::string::npos);
+
+        std::string err;
+        auto csvFile = tmpDir / u8"full_techpack.csv";
+        CHECK(CsvReportExporter::exportFullTechPackCsv(toU8(csvFile), doc, &err));
+        CHECK(std::filesystem::file_size(csvFile, ec) > 200);
+    }
+
+    // 4. 24-layer DxfLayerTable (AAMA + AutoCAD + JSON round-trip)
+    {
+        DxfLayerTable aama = DxfLayerTable::defaultAama();
+        DxfLayerTable acad = DxfLayerTable::defaultAutoCad();
+        CHECK(aama.entries.size() == 24);
+        CHECK(acad.entries.size() == 24);
+        CHECK(aama.findByRole("boundary_sew") != nullptr);
+        CHECK(aama.setLayerCode("boundary_sew", "101"));
+        CHECK(aama.layerCodeForRole("boundary_sew") == "101");
+
+        auto jsonFile = tmpDir / u8"dxf_layers_24.json";
+        std::string err;
+        CHECK(aama.saveJson(toU8(jsonFile), &err));
+        DxfLayerTable loaded;
+        CHECK(DxfLayerTable::loadJson(toU8(jsonFile), loaded, &err));
+        CHECK(loaded.entries.size() == 24);
+        CHECK(loaded.layerCodeForRole("boundary_sew") == "101");
+    }
+
+    std::filesystem::remove_all(tmpDir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -337,6 +483,7 @@ int main() {
     testAamaSeamInferenceAfterMove();
     testPltExporter();
     testMalformedAndFuzzDxf20Cases();
+    testSvgPdfCsvAndLayerTableTier2();
 
     if (g_failed == 0) {
         std::cout << "[PASS] test_io: all checks passed!" << std::endl;

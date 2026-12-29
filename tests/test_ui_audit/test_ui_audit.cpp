@@ -13,18 +13,27 @@
 #include "pds_ui/main_window.hpp"
 #include "pds_ui/cad_canvas_widget.hpp"
 #include "pds_ui/catia_toolbars.hpp"
+#include "pds_ui/classic_chrome.hpp"
+#include "pds_ui/classic_docks.hpp"
 #include "pds_ui/fluent_ribbon.hpp"
 #include "pds_ui/fluent_theme.hpp"
 #include "pds_ui/left_toolbox.hpp"
 #include "pds_ui/move_point_dialog.hpp"
 #include "pds_ui/nesting_dialog.hpp"
 #include "pds_ui/panels.hpp"
+#include "pds_ui/pds_icons.hpp"
+#include "pds_ui/piece_bar_widget.hpp"
+#include "pds_ui/preferences_dialog.hpp"
 #include "pds_ui/walk_options_dialog.hpp"
 #include "pds_geo/geo_math.hpp"
 #include "pds_guide/rich_tooltip.hpp"
 #include "pds_io/dxf_exporter.hpp"
 #include "pds_io/dxf_importer.hpp"
 #include "pds_io/sample_patterns.hpp"
+
+#include <QMenu>
+#include <QMenuBar>
+#include <QSettings>
 
 #include <cmath>
 #include <vector>
@@ -44,6 +53,7 @@ private slots:
     void testR5Toolbox12CategoriesAndDialogs();
     void testR6CatiaAutoCadAndInternalSeam();
     void testR7UnifiedHeaderFloatingTreeAndDarkTooltip();
+    void testTier2DualUiHotSwitchIconsAndTooltipAudit();
 };
 
 void TestUiAudit::testTooltipAudit100Percent() {
@@ -336,6 +346,7 @@ void TestUiAudit::testR3ToolPersistenceAndDashPixels() {
 
 void TestUiAudit::testR6CatiaAutoCadAndInternalSeam() {
     pds::ui::MainWindow win;
+    win.setUiMode(pds::ui::UiMode::Modern, false);
     win.loadSamplePattern(1);
     win.show();
     win.resize(1440, 900);
@@ -498,6 +509,7 @@ void TestUiAudit::testR5Toolbox12CategoriesAndDialogs() {
 
 void TestUiAudit::testR7UnifiedHeaderFloatingTreeAndDarkTooltip() {
     pds::ui::MainWindow win;
+    win.setUiMode(pds::ui::UiMode::Modern, false);
     win.loadSamplePattern(1);
     win.show();
     win.resize(1440, 900);
@@ -509,10 +521,14 @@ void TestUiAudit::testR7UnifiedHeaderFloatingTreeAndDarkTooltip() {
     QVERIFY2(unified != nullptr, "Expected merged #UnifiedTitleBar");
     QVERIFY2(win.findChild<QWidget*>("QatBar") == nullptr, "Legacy #QatBar must be removed");
 
-    // 2. Transparent floating CATIA spec tree overlaid directly on canvas_, NO left QDockWidget
+    // 2. Transparent floating CATIA spec tree overlaid directly on canvas_, NO visible QDockWidget in Modern mode
     QVERIFY(win.pieceTree() != nullptr);
     QCOMPARE(win.pieceTree()->parentWidget(), static_cast<QWidget*>(win.canvas()));
-    QCOMPARE(win.findChildren<QDockWidget*>().size(), 0);
+    int visibleDocks = 0;
+    for (auto* d : win.findChildren<QDockWidget*>()) {
+        if (d->isVisible()) ++visibleDocks;
+    }
+    QCOMPARE(visibleDocks, 0);
     QVERIFY(!win.isSpecTreeCollapsed());
     win.pieceTree()->setCollapsed(true, false);
     QVERIFY(win.isSpecTreeCollapsed());
@@ -589,6 +605,230 @@ void TestUiAudit::testR7UnifiedHeaderFloatingTreeAndDarkTooltip() {
     const double p95Grab = grabMs[static_cast<size_t>(std::floor(0.95 * (grabMs.size() - 1)))];
     qInfo().noquote() << QString("R7 steady canvas->grab() 1440x900: avg=%1 ms, P95=%2 ms, lastFrame=%3 ms")
                              .arg(avgGrab, 0, 'f', 2).arg(p95Grab, 0, 'f', 2).arg(win.canvas()->lastFrameMs(), 0, 'f', 2);
+}
+
+struct QActionSignalProbe : public QObject {
+    static int countReceivers(const QObject* obj, const char* signal) {
+        return static_cast<const QActionSignalProbe*>(obj)->receivers(signal);
+    }
+};
+
+static void collectLeafMenuActions(QMenu* menu, QList<QAction*>& out) {
+    if (!menu) return;
+    for (QAction* act : menu->actions()) {
+        if (!act || act->isSeparator()) continue;
+        if (act->menu()) {
+            collectLeafMenuActions(act->menu(), out);
+        } else {
+            out.append(act);
+        }
+    }
+}
+
+void TestUiAudit::testTier2DualUiHotSwitchIconsAndTooltipAudit() {
+    // 1. Verify default startup UI mode is ClassicPds when QSettings UI/Mode is unset
+    {
+        QSettings st("PatternStudio", "PatternStudio");
+        const QVariant prevMode = st.value("UI/Mode");
+        st.remove("UI/Mode");
+        st.sync();
+
+        pds::ui::MainWindow freshWin;
+        QCOMPARE(freshWin.uiMode(), pds::ui::UiMode::ClassicPds);
+
+        if (prevMode.isValid()) st.setValue("UI/Mode", prevMode);
+        else st.remove("UI/Mode");
+        st.sync();
+    }
+
+    pds::ui::MainWindow win;
+    win.setUiMode(pds::ui::UiMode::ClassicPds, false);
+    win.loadSamplePattern(1);
+    win.show();
+    win.resize(1440, 900);
+    QApplication::processEvents();
+
+    // 2. Classic top-level menu bar strictly 7 items, 0 Grading / 0 3D / 0 dead menus
+    QMenuBar* mb = win.classicMenuBar();
+    QVERIFY(mb != nullptr);
+    QVERIFY(win.classicMenuBuilder() != nullptr);
+    QCOMPARE(win.classicMenuBuilder()->topLevelMenuCount(), 7);
+    QList<QAction*> topActs = mb->actions();
+    QCOMPARE(topActs.size(), 7);
+    const QStringList expectedMenus = {
+        QStringLiteral("文件"), QStringLiteral("编辑"), QStringLiteral("纸样"),
+        QStringLiteral("设计"), QStringLiteral("工具"), QStringLiteral("视图"), QStringLiteral("说明")
+    };
+    const QStringList forbiddenKeywords = {
+        QStringLiteral("放码"), QStringLiteral("Grading"),
+        QStringLiteral("3D"), QStringLiteral("读图板"),
+        QStringLiteral("PLM"), QStringLiteral("O-Cloud")
+    };
+    int totalLeafActions = 0;
+    for (int i = 0; i < topActs.size(); ++i) {
+        QString cleanTitle = topActs[i]->text();
+        cleanTitle.remove('&');
+        QVERIFY2(cleanTitle.contains(expectedMenus[i]),
+                 qPrintable(QString("Top menu %1 expected '%2', got '%3'").arg(i).arg(expectedMenus[i], cleanTitle)));
+        QMenu* sub = topActs[i]->menu();
+        QVERIFY(sub != nullptr);
+        QList<QAction*> leaves;
+        collectLeafMenuActions(sub, leaves);
+        QVERIFY2(!leaves.isEmpty(), qPrintable(QString("Top menu '%1' has 0 leaf actions").arg(cleanTitle)));
+        for (QAction* leaf : leaves) {
+            ++totalLeafActions;
+            for (const QString& bad : forbiddenKeywords) {
+                QVERIFY2(!leaf->text().contains(bad, Qt::CaseInsensitive),
+                         qPrintable(QString("Forbidden menu item '%1' matches '%2'").arg(leaf->text(), bad)));
+            }
+            // Verify every leaf action is NOT a dead stub (must be connected to a signal/slot or toolbar toggleViewAction)
+            QVERIFY2(!leaf->text().trimmed().isEmpty(), "Empty menu action label");
+            const int rxCount = QActionSignalProbe::countReceivers(leaf, SIGNAL(triggered(bool)))
+                              + QActionSignalProbe::countReceivers(leaf, SIGNAL(toggled(bool)));
+            QVERIFY2(rxCount > 0 || leaf->isCheckable(),
+                     qPrintable(QString("Dead menu action with 0 receivers: '%1'").arg(leaf->text())));
+        }
+    }
+    qInfo().noquote() << QString("Tier 2 Classic MenuBar audit: 7 top menus, %1 live leaf actions, 0 forbidden/dead").arg(totalLeafActions);
+
+    // 3. 9 Classic toolbars exist and are independently toggleable
+    auto* ctb = win.classicToolbars();
+    QVERIFY(ctb != nullptr);
+    QCOMPARE(ctb->toolbarCount(), 9);
+    for (int i = 0; i < 9; ++i) {
+        QToolBar* tb = ctb->toolbar(i);
+        QVERIFY(tb != nullptr);
+        const bool wasVis = tb->isVisible();
+        tb->setVisible(!wasVis);
+        QCOMPARE(tb->isVisible(), !wasVis);
+        tb->setVisible(wasVis);
+    }
+
+    // Verify PieceBarWidget and 6 classic professional panels exist
+    QVERIFY(win.pieceBar() != nullptr);
+    QVERIFY(win.pieceBar()->visibleCardCount() >= 5);
+    QVERIFY(win.classicToolbox() != nullptr);
+    QCOMPARE(win.classicToolbox()->categoryCount(), 12);
+    QVERIFY(win.viewSelectionPanel() != nullptr);
+    QVERIFY(win.compareLengthPanel() != nullptr);
+    QVERIFY(win.pomTablePanel() != nullptr);
+    QVERIFY(win.pieceSummaryPanel() != nullptr);
+    QVERIFY(win.constraintManagerPanel() != nullptr);
+
+    // 4. Zero-restart hot-switch ClassicPds <-> Modern preserves doc/history and takes < 150ms
+    const size_t pieceCountBefore = win.history().document().pieces.size();
+    const pds::geo::EntityId pid0 = win.history().document().pieces[0].id;
+    QVERIFY(win.history().executeMutation("qa_hot_switch_edit", "热切换前编辑", {pid0},
+        [pid0](pds::geo::PatternDocument& d) {
+            auto* p = d.findPiece(pid0);
+            if (!p) return false;
+            p->notes = "hot_switch_preserved";
+            return true;
+        }));
+    const size_t cursorBefore = win.history().cursor();
+
+    QElapsedTimer swTimer;
+    swTimer.start();
+    win.setUiMode(pds::ui::UiMode::Modern, false);
+    QApplication::processEvents();
+    const double toModernMs = swTimer.nsecsElapsed() / 1e6;
+    QCOMPARE(win.uiMode(), pds::ui::UiMode::Modern);
+    QCOMPARE(win.history().document().pieces.size(), pieceCountBefore);
+    QCOMPARE(win.history().cursor(), cursorBefore);
+    QCOMPARE(QString::fromStdString(win.history().document().findPiece(pid0)->notes), QStringLiteral("hot_switch_preserved"));
+
+    swTimer.restart();
+    win.setUiMode(pds::ui::UiMode::ClassicPds, false);
+    QApplication::processEvents();
+    const double toClassicMs = swTimer.nsecsElapsed() / 1e6;
+    QCOMPARE(win.uiMode(), pds::ui::UiMode::ClassicPds);
+    QCOMPARE(win.history().document().pieces.size(), pieceCountBefore);
+    QCOMPARE(win.history().cursor(), cursorBefore);
+    QVERIFY(win.history().canUndo());
+    qInfo().noquote() << QString("Tier 2 Hot-Switch latency: Classic->Modern=%1 ms, Modern->Classic=%2 ms")
+                             .arg(toModernMs, 0, 'f', 2).arg(toClassicMs, 0, 'f', 2);
+    QVERIFY2(toModernMs < 150.0, qPrintable(QString("Classic->Modern took %1 ms >= 150 ms").arg(toModernMs)));
+    QVERIFY2(toClassicMs < 150.0, qPrintable(QString("Modern->Classic took %1 ms >= 150 ms").arg(toClassicMs)));
+
+    // 5. PdsIconRegistry >= 110 original duotone vector icons render 100% valid in dark & light themes
+    const QStringList allIcons = pds::ui::PdsIconRegistry::allIconIds();
+    qInfo().noquote() << QString("Tier 2 PdsIconRegistry registered icons: %1").arg(allIcons.size());
+    QVERIFY2(allIcons.size() >= 110, qPrintable(QString("Expected >= 110 icons, got %1").arg(allIcons.size())));
+    for (const QString& iconId : allIcons) {
+        QVERIFY(pds::ui::PdsIconRegistry::hasIcon(iconId));
+        const QString svgDark = pds::ui::PdsIconRegistry::svgDocumentForTheme(iconId, true, 24);
+        const QString svgLight = pds::ui::PdsIconRegistry::svgDocumentForTheme(iconId, false, 24);
+        QVERIFY2(svgDark.contains("<svg") && svgDark.contains("</svg>"), qPrintable("Invalid dark SVG: " + iconId));
+        QVERIFY2(svgLight.contains("<svg") && svgLight.contains("</svg>"), qPrintable("Invalid light SVG: " + iconId));
+        QIcon icDark = pds::ui::PdsIconRegistry::icon(iconId, true, 24);
+        QIcon icLight = pds::ui::PdsIconRegistry::icon(iconId, false, 24);
+        QVERIFY2(!icDark.isNull() && !icDark.pixmap(24, 24).isNull(), qPrintable("Null dark icon pixmap: " + iconId));
+        QVERIFY2(!icLight.isNull() && !icLight.pixmap(24, 24).isNull(), qPrintable("Null light icon pixmap: " + iconId));
+    }
+
+    // 6. RichTooltipManager::auditWidgetTree 100% 0-missing in BOTH ClassicPds & Modern modes + new dialogs!
+    {
+        win.setUiMode(pds::ui::UiMode::ClassicPds, false);
+        QApplication::processEvents();
+        std::vector<std::string> missingClassic;
+        const bool okClassic = pds::guide::RichTooltipManager::auditWidgetTree(&win, missingClassic);
+        if (!okClassic) {
+            for (const auto& s : missingClassic) qWarning() << "Classic missing tooltip:" << QString::fromStdString(s);
+        }
+        QVERIFY2(okClassic, qPrintable(QString("Classic mode tooltip audit failed, missing %1").arg(missingClassic.size())));
+
+        win.setUiMode(pds::ui::UiMode::Modern, false);
+        QApplication::processEvents();
+        std::vector<std::string> missingModern;
+        const bool okModern = pds::guide::RichTooltipManager::auditWidgetTree(&win, missingModern);
+        if (!okModern) {
+            for (const auto& s : missingModern) qWarning() << "Modern missing tooltip:" << QString::fromStdString(s);
+        }
+        QVERIFY2(okModern, qPrintable(QString("Modern mode tooltip audit failed, missing %1").arg(missingModern.size())));
+
+        // Audit PreferencesDialog, BatchRunnerDialog, and CraftParamDialogs
+        pds::ui::PreferencesState ps;
+        pds::ui::PreferencesDialog prefDlg(ps, win.toolManager().shortcuts(), 0, &win);
+        prefDlg.show();
+        QApplication::processEvents();
+        std::vector<std::string> missingPref;
+        const bool okPref = pds::guide::RichTooltipManager::auditWidgetTree(&prefDlg, missingPref);
+        if (!okPref) {
+            for (const auto& s : missingPref) qWarning() << "PreferencesDialog missing tooltip:" << QString::fromStdString(s);
+        }
+        QVERIFY2(okPref, qPrintable(QString("PreferencesDialog missing %1 tooltips").arg(missingPref.size())));
+        prefDlg.close();
+
+        pds::ui::BatchRunnerDialog batchDlg(win.history(), true, &win);
+        batchDlg.show();
+        QApplication::processEvents();
+        std::vector<std::string> missingBatch;
+        const bool okBatch = pds::guide::RichTooltipManager::auditWidgetTree(&batchDlg, missingBatch);
+        if (!okBatch) {
+            for (const auto& s : missingBatch) qWarning() << "BatchRunnerDialog missing tooltip:" << QString::fromStdString(s);
+        }
+        QVERIFY2(okBatch, qPrintable(QString("BatchRunnerDialog missing %1 tooltips").arg(missingBatch.size())));
+        batchDlg.close();
+
+        pds::ui::SeamCornerDialog cornerDlg(pds::geo::CornerType::FoldedHem, 8.0, true, &win);
+        std::vector<std::string> missingCorner;
+        QVERIFY2(pds::guide::RichTooltipManager::auditWidgetTree(&cornerDlg, missingCorner),
+                 qPrintable(QString("SeamCornerDialog missing %1 tooltips").arg(missingCorner.size())));
+    }
+
+    // 7. Dual-UI screenshot hooks produce valid PNGs
+    const QString cPng = QDir::temp().filePath("pds_t2_classic.png");
+    const QString mPng = QDir::temp().filePath("pds_t2_modern.png");
+    const QString pPng = QDir::temp().filePath("pds_t2_prefs.png");
+    QVERIFY(win.saveClassicUiScreenshot(cPng));
+    QVERIFY(QFileInfo(cPng).size() > 15000);
+    QVERIFY(win.saveModernUiScreenshot(mPng));
+    QVERIFY(QFileInfo(mPng).size() > 15000);
+    QVERIFY(win.savePreferencesScreenshot(pPng));
+    QVERIFY(QFileInfo(pPng).size() > 10000);
+    QFile::remove(cPng);
+    QFile::remove(mPng);
+    QFile::remove(pPng);
 }
 
 QTEST_MAIN(TestUiAudit)

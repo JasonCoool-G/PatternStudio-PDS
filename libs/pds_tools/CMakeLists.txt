@@ -1,5 +1,6 @@
 add_library(pds_tools SHARED
     src/selection_filter.cpp
+    src/shortcut_profile.cpp
     src/tool_ids.cpp
     src/tool_manager.cpp
 )

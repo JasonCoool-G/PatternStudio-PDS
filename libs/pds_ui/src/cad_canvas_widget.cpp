@@ -176,12 +176,14 @@ void CadCanvasWidget::setDarkCanvas(bool dark) {
 
 void CadCanvasWidget::setShowSeamAllowance(bool on) {
     showSeam_ = on;
+    viewFlags_.showSeam = on;
     ++sceneVersion_;
     update();
 }
 
 void CadCanvasWidget::setShowSegmentLengths(bool on) {
     showSegLengths_ = on;
+    viewFlags_.showSegmentLengths = on;
     ++sceneVersion_;
     update();
 }
@@ -200,6 +202,20 @@ void CadCanvasWidget::setShowCursorToolHint(bool on) {
 
 void CadCanvasWidget::setLineStyleConfig(const CadLineStyleConfig& cfg) {
     lineStyleConfig_ = cfg;
+    ++sceneVersion_;
+    update();
+}
+
+void CadCanvasWidget::setViewVisibilityFlags(const ViewVisibilityFlags& flags) {
+    viewFlags_ = flags;
+    showSeam_ = flags.showSeam;
+    showSegLengths_ = flags.showSegmentLengths;
+    ++sceneVersion_;
+    update();
+}
+
+void CadCanvasWidget::setHighlightedSegments(const std::vector<pds::geo::SegmentTarget>& targets) {
+    highlightedSegments_ = targets;
     ++sceneVersion_;
     update();
 }
@@ -247,6 +263,7 @@ void CadCanvasWidget::fitAll(double marginPx) {
     BBox bb;
     for (const auto& pc : doc.pieces) {
         if (pc.visible == showHidden) continue;
+        if (!showHidden && !pc.inWorkspace) continue;
         bb.expand(pds::geo::pieceWorldBBox(pc));
     }
     if (!bb.valid() || bb.width() < 1e-3 || bb.height() < 1e-3) {
@@ -526,7 +543,7 @@ void CadCanvasWidget::drawPieceDetails(QPainter& p, const Piece& piece, const Ca
     const auto& sel = tools_.selection();
 
     // Grainline
-    if (piece.grainline.visible) {
+    if (viewFlags_.showGrainline && piece.grainline.visible) {
         const QPointF gs = worldToScreen(piece.transform.apply(piece.grainline.start));
         const QPointF ge = worldToScreen(piece.transform.apply(piece.grainline.end));
         const QColor gCol = darkCanvas_ ? QColor(124, 196, 255, 190) : QColor(15, 108, 189, 170);
@@ -547,36 +564,150 @@ void CadCanvasWidget::drawPieceDetails(QPainter& p, const Piece& piece, const Ca
         }
     }
 
-    // Notches (all 6 types: V / U / BOX / T / I / L)
-    const QColor notchCol = darkCanvas_ ? QColor(255, 179, 71) : QColor(202, 80, 16);
-    p.setPen(buildCosmeticPen(notchCol, lineStyleConfig_.notchLine, lineStyleConfig_.dashScale));
-    p.setBrush(Qt::NoBrush);
-    for (const auto& nt : piece.notches) {
-        const auto localPolys = pds::geo::notchLocalPolylines(piece, nt, false);
-        for (const auto& lp : localPolys) {
-            if (lp.size() < 2) continue;
-            QPainterPath path;
-            path.moveTo(worldToScreen(piece.transform.apply(lp.front())));
-            for (size_t i = 1; i < lp.size(); ++i) {
-                path.lineTo(worldToScreen(piece.transform.apply(lp[i])));
+    // Track line comparison ghosts (Alt+T snapshots)
+    if (viewFlags_.showTrackLines && !piece.trackLines.empty()) {
+        QPen trackPen(darkCanvas_ ? QColor(56, 217, 192, 185) : QColor(15, 118, 110, 175),
+                      1.25, Qt::DashDotLine);
+        trackPen.setCosmetic(true);
+        p.setPen(trackPen);
+        p.setBrush(Qt::NoBrush);
+        for (const auto& tr : piece.trackLines) {
+            if (tr.localPolyline.size() < 2) continue;
+            QPolygonF poly;
+            poly.reserve(static_cast<int>(tr.localPolyline.size()));
+            for (const auto& lp : tr.localPolyline) {
+                poly.append(worldToScreen(piece.transform.apply(lp)));
             }
-            p.drawPath(path);
+            if (tr.closed && poly.size() >= 3) p.drawPolygon(poly);
+            else p.drawPolyline(poly);
+        }
+    }
+
+    // Parameterized Darts: cap fold lines + apex stop drill highlight
+    if (viewFlags_.showDarts && !piece.darts.empty()) {
+        auto findPtPos = [&](EntityId ptId, Vec2& out) -> bool {
+            for (const auto& cp : piece.boundary) {
+                if (cp.id == ptId) { out = cp.pos; return true; }
+            }
+            return false;
+        };
+        QPen dartFoldPen(darkCanvas_ ? QColor("#C084FC") : QColor("#7E22CE"), 1.35, Qt::DashLine);
+        dartFoldPen.setCosmetic(true);
+        QPen dartCapPen(darkCanvas_ ? QColor("#F2B84B") : QColor("#B45309"), 1.65, Qt::SolidLine);
+        dartCapPen.setCosmetic(true);
+
+        for (const auto& d : piece.darts) {
+            const QPointF apexS = worldToScreen(piece.transform.apply(d.apexLocal));
+            Vec2 l1{}, l2{}, cap{};
+            const bool hasL1 = findPtPos(d.leg1PointId, l1);
+            const bool hasL2 = findPtPos(d.leg2PointId, l2);
+            const bool hasCap = findPtPos(d.capPointId, cap);
+
+            p.setPen(dartFoldPen);
+            if (hasL1) p.drawLine(apexS, worldToScreen(piece.transform.apply(l1)));
+            if (hasL2) p.drawLine(apexS, worldToScreen(piece.transform.apply(l2)));
+            if (d.hasCap && hasCap) {
+                const QPointF capS = worldToScreen(piece.transform.apply(cap));
+                p.setPen(dartCapPen);
+                if (hasL1) p.drawLine(worldToScreen(piece.transform.apply(l1)), capS);
+                if (hasL2) p.drawLine(capS, worldToScreen(piece.transform.apply(l2)));
+                p.setPen(dartFoldPen);
+                p.drawLine(apexS, capS);
+            }
+            // Apex stop drill ring
+            p.setPen(QPen(darkCanvas_ ? QColor("#F472B6") : QColor("#BE185D"), 1.4));
+            p.setBrush(darkCanvas_ ? QColor(244, 114, 182, 55) : QColor(190, 24, 93, 35));
+            p.drawEllipse(apexS, 4.0, 4.0);
+        }
+        p.setBrush(Qt::NoBrush);
+    }
+
+    // Parameterized Pleats: zigzag cap highlight & fold crease dashed lines
+    if (viewFlags_.showPleats && !piece.pleats.empty()) {
+        QPen creasePen(darkCanvas_ ? QColor("#38BDF8") : QColor("#0284C7"), 1.25, Qt::DashLine);
+        creasePen.setCosmetic(true);
+        QPen capPen(darkCanvas_ ? QColor("#F59E0B") : QColor("#D97706"), 1.75, Qt::SolidLine);
+        capPen.setCosmetic(true);
+        for (const auto& pl : piece.pleats) {
+            const QPointF topS = worldToScreen(piece.transform.apply(pl.topAnchorLocal));
+            const QPointF botS = worldToScreen(piece.transform.apply(pl.bottomAnchorLocal));
+            p.setPen(creasePen);
+            p.drawLine(topS, botS);
+            // Direction arrow at top anchor showing fold direction
+            const QPointF dir = topS - botS;
+            const double dlen = std::hypot(dir.x(), dir.y());
+            if (dlen > 8.0) {
+                const QPointF u = dir / dlen;
+                const QPointF n(-u.y(), u.x());
+                const double sgn = pl.foldRight ? 1.0 : -1.0;
+                const QPointF mid = (topS + botS) * 0.5;
+                p.setPen(capPen);
+                if (pl.kind == pds::geo::PleatKind::Box) {
+                    p.drawLine(mid, mid + n * 7.0);
+                    p.drawLine(mid, mid - n * 7.0);
+                } else if (pl.kind == pds::geo::PleatKind::InvertedBox) {
+                    p.drawLine(mid + n * 7.0, mid);
+                    p.drawLine(mid - n * 7.0, mid);
+                } else {
+                    const QPointF tip = mid + n * (sgn * 8.0);
+                    p.drawLine(mid - n * (sgn * 4.0), tip);
+                    p.drawLine(tip, tip - n * (sgn * 3.0) + u * 3.0);
+                    p.drawLine(tip, tip - n * (sgn * 3.0) - u * 3.0);
+                }
+            }
+            // Highlight zigzag pleat cap polyline on contour when open
+            if (pl.isOpen && pl.capPointIds.size() >= 2) {
+                QPolygonF capPoly;
+                for (EntityId cid : pl.capPointIds) {
+                    for (const auto& cp : piece.boundary) {
+                        if (cp.id == cid) {
+                            capPoly.append(worldToScreen(piece.transform.apply(cp.pos)));
+                            break;
+                        }
+                    }
+                }
+                if (capPoly.size() >= 2) {
+                    p.setPen(capPen);
+                    p.drawPolyline(capPoly);
+                }
+            }
+        }
+    }
+
+    // Notches (all 6 types: V / U / BOX / T / I / L)
+    if (viewFlags_.showNotches) {
+        const QColor notchCol = darkCanvas_ ? QColor(255, 179, 71) : QColor(202, 80, 16);
+        p.setPen(buildCosmeticPen(notchCol, lineStyleConfig_.notchLine, lineStyleConfig_.dashScale));
+        p.setBrush(Qt::NoBrush);
+        for (const auto& nt : piece.notches) {
+            const auto localPolys = pds::geo::notchLocalPolylines(piece, nt, false);
+            for (const auto& lp : localPolys) {
+                if (lp.size() < 2) continue;
+                QPainterPath path;
+                path.moveTo(worldToScreen(piece.transform.apply(lp.front())));
+                for (size_t i = 1; i < lp.size(); ++i) {
+                    path.lineTo(worldToScreen(piece.transform.apply(lp[i])));
+                }
+                p.drawPath(path);
+            }
         }
     }
 
     // Drill holes
-    const QColor drillCol = darkCanvas_ ? QColor(255, 118, 117) : QColor(196, 43, 28);
-    p.setPen(buildCosmeticPen(drillCol, lineStyleConfig_.drillLine, lineStyleConfig_.dashScale));
-    p.setBrush(Qt::NoBrush);
-    for (const auto& dh : piece.drillHoles) {
-        const QPointF c = worldToScreen(piece.transform.apply(dh.pos));
-        const double r = std::clamp(dh.radiusMm * zoom_, 3.0, 12.0);
-        p.drawEllipse(c, r, r);
-        p.drawLine(c + QPointF(-r - 2, 0), c + QPointF(r + 2, 0));
-        p.drawLine(c + QPointF(0, -r - 2), c + QPointF(0, r + 2));
+    if (viewFlags_.showDrills) {
+        const QColor drillCol = darkCanvas_ ? QColor(255, 118, 117) : QColor(196, 43, 28);
+        p.setPen(buildCosmeticPen(drillCol, lineStyleConfig_.drillLine, lineStyleConfig_.dashScale));
+        p.setBrush(Qt::NoBrush);
+        for (const auto& dh : piece.drillHoles) {
+            const QPointF c = worldToScreen(piece.transform.apply(dh.pos));
+            const double r = std::clamp(dh.radiusMm * zoom_, 3.0, 12.0);
+            p.drawEllipse(c, r, r);
+            p.drawLine(c + QPointF(-r - 2, 0), c + QPointF(r + 2, 0));
+            p.drawLine(c + QPointF(0, -r - 2), c + QPointF(0, r + 2));
+        }
     }
 
-    // Segment selection highlight
+    // Segment selection highlight & CompareLength highlighted segments
     for (const auto& sr : sel.segments) {
         if (sr.pieceId != piece.id) continue;
         if (sr.segIdx < 0 || sr.segIdx >= static_cast<int>(piece.boundary.size())) continue;
@@ -586,9 +717,18 @@ void CadCanvasWidget::drawPieceDetails(QPainter& p, const Piece& piece, const Ca
         p.setPen(buildCosmeticPen(QColor("#0F6CBD"), lineStyleConfig_.primaryOutline, lineStyleConfig_.dashScale, true, 1.4));
         p.drawLine(worldToScreen(a), worldToScreen(b));
     }
+    for (const auto& ht : highlightedSegments_) {
+        if (ht.pieceId != piece.id) continue;
+        if (ht.segIdx < 0 || ht.segIdx >= static_cast<int>(piece.boundary.size())) continue;
+        const int n = static_cast<int>(piece.boundary.size());
+        const Vec2 a = piece.transform.apply(piece.boundary[ht.segIdx].pos);
+        const Vec2 b = piece.transform.apply(piece.boundary[(ht.segIdx + 1) % n].pos);
+        p.setPen(QPen(QColor("#10B981"), 3.2, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(worldToScreen(a), worldToScreen(b));
+    }
 
     // Segment length badges (F8)
-    if (showSegLengths_ && screenW > 55.0) {
+    if ((showSegLengths_ || viewFlags_.showSegmentLengths) && screenW > 55.0) {
         QFont lf = font();
         lf.setPointSizeF(8.0);
         p.setFont(lf);
@@ -608,7 +748,10 @@ void CadCanvasWidget::drawPieceDetails(QPainter& p, const Piece& piece, const Ca
     // Control points (only when piece is reasonably sized or selected)
     const bool showPts = (screenW > 65.0 || sel.pieceIds.count(piece.id));
     if (showPts && piece.boundary.size() <= 160) {
-        for (const auto& cp : piece.boundary) {
+        QFont nf = font();
+        nf.setPointSizeF(7.2);
+        for (size_t pi = 0; pi < piece.boundary.size(); ++pi) {
+            const auto& cp = piece.boundary[pi];
             const bool isSel = sel.points.count({piece.id, cp.id}) > 0;
             const QPointF sp = worldToScreen(piece.transform.apply(cp.pos));
             if (isSel) {
@@ -628,13 +771,18 @@ void CadCanvasWidget::drawPieceDetails(QPainter& p, const Piece& piece, const Ca
                 p.setBrush(darkCanvas_ ? QColor("#2D333B") : QColor("#FFFFFF"));
                 p.drawRect(QRectF(sp.x() - 2.6, sp.y() - 2.6, 5.2, 5.2));
             }
+            if (viewFlags_.showPointNumbers && screenW > 90.0) {
+                p.setFont(nf);
+                p.setPen(darkCanvas_ ? QColor("#94A3B8") : QColor("#475569"));
+                p.drawText(sp + QPointF(5.0, -4.0), QString::number(pi + 1));
+            }
         }
     }
 
     // Piece label at centroid with crisp translucent pill background so grainlines never obscure text
     if (screenW > 40.0) {
         const QPointF c = worldToScreen({cache.worldCentroid.x(), cache.worldCentroid.y()});
-        const QString title = QString::fromStdString(piece.name);
+        const QString title = QString::fromStdString(piece.name) + (piece.locked ? QStringLiteral(" [锁]") : QString());
         const QString modeTag = piece.seamVisible
             ? (piece.isCutLinePrimary ? QStringLiteral(" · 毛样·内缝") : QStringLiteral(" · 净样·外缝"))
             : QString();
@@ -674,7 +822,7 @@ void CadCanvasWidget::drawPieceDetails(QPainter& p, const Piece& piece, const Ca
     }
 
     // Piece text annotations
-    if (screenW > 45.0) {
+    if (viewFlags_.showTexts && screenW > 45.0) {
         for (const auto& tx : piece.texts) {
             const QPointF sp = worldToScreen(piece.transform.apply(tx.pos));
             QFont af = font();
@@ -684,6 +832,68 @@ void CadCanvasWidget::drawPieceDetails(QPainter& p, const Piece& piece, const Ca
             p.drawText(sp, QString::fromStdString(tx.text));
         }
     }
+}
+
+void CadCanvasWidget::drawConstraintsOverlay(QPainter& p, const BBox& viewWorld) {
+    Q_UNUSED(viewWorld);
+    if (!viewFlags_.showConstraints) return;
+    const auto& doc = history_.document();
+    if (doc.equalConstraints.empty() && doc.pointConnections.empty()) return;
+
+    p.save();
+    QFont cf = font();
+    cf.setPointSizeF(8.0);
+    cf.setBold(true);
+    p.setFont(cf);
+
+    // 1. Equal Segment Constraints (emerald dashed bridge + "=" badge)
+    QPen eqPen(darkCanvas_ ? QColor("#4EC994") : QColor("#059669"), 1.5, Qt::DashLine);
+    eqPen.setCosmetic(true);
+    for (const auto& ec : doc.equalConstraints) {
+        if (!ec.enabled || ec.targets.size() < 2) continue;
+        std::vector<QPointF> mids;
+        for (const auto& t : ec.targets) {
+            const auto* pc = doc.findPiece(t.pieceId);
+            if (!pc || !pc->visible || !pc->inWorkspace) continue;
+            if (t.segIdx < 0 || t.segIdx >= static_cast<int>(pc->boundary.size())) continue;
+            const int n = static_cast<int>(pc->boundary.size());
+            const Vec2 a = pc->transform.apply(pc->boundary[t.segIdx].pos);
+            const Vec2 b = pc->transform.apply(pc->boundary[(t.segIdx + 1) % n].pos);
+            mids.push_back(worldToScreen((a + b) * 0.5));
+        }
+        for (size_t i = 1; i < mids.size(); ++i) {
+            p.setPen(eqPen);
+            p.drawLine(mids[0], mids[i]);
+            const QPointF mid = (mids[0] + mids[i]) * 0.5;
+            drawCosmeticText(p, mid, QStringLiteral("="),
+                             darkCanvas_ ? QColor("#A7F3D0") : QColor("#065F46"),
+                             darkCanvas_ ? QColor(16, 62, 46, 225) : QColor(209, 250, 229, 238), true);
+        }
+    }
+
+    // 2. Cross-Piece Point Connections (cyan solid/dash link + anchor rings)
+    QPen ptPen(darkCanvas_ ? QColor("#38BDF8") : QColor("#0284C7"), 1.5, Qt::DotLine);
+    ptPen.setCosmetic(true);
+    for (const auto& pc : doc.pointConnections) {
+        if (!pc.enabled) continue;
+        const auto* pA = doc.findPiece(pc.pieceA);
+        const auto* pB = doc.findPiece(pc.pieceB);
+        if (!pA || !pB || !pA->visible || !pB->visible || !pA->inWorkspace || !pB->inWorkspace) continue;
+        Vec2 posA{}, posB{};
+        bool fA = false, fB = false;
+        for (const auto& cp : pA->boundary) if (cp.id == pc.pointA) { posA = pA->transform.apply(cp.pos); fA = true; break; }
+        for (const auto& cp : pB->boundary) if (cp.id == pc.pointB) { posB = pB->transform.apply(cp.pos); fB = true; break; }
+        if (!fA || !fB) continue;
+        const QPointF sA = worldToScreen(posA);
+        const QPointF sB = worldToScreen(posB);
+        p.setPen(ptPen);
+        p.drawLine(sA, sB);
+        p.setPen(QPen(darkCanvas_ ? QColor("#7DD3FC") : QColor("#0369A1"), 1.6));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(sA, 5.5, 5.5);
+        p.drawEllipse(sB, 5.5, 5.5);
+    }
+    p.restore();
 }
 
 void CadCanvasWidget::drawToolOverlays(QPainter& p) {
@@ -1000,33 +1210,8 @@ void CadCanvasWidget::drawSeamLegend(QPainter& p) {
 void CadCanvasWidget::drawCursorToolCompanion(QPainter& p) {
     if (!showCursorToolHint_ || (!cursorInside_ && !hasSyntheticCursor_)) return;
 
-    QString iconName = "select";
-    switch (tools_.activeTool()) {
-        case pds::tools::ToolId::MovePoint: iconName = "move_point"; break;
-        case pds::tools::ToolId::MultiMove: iconName = "multi_move"; break;
-        case pds::tools::ToolId::AddPoint: iconName = "add_point"; break;
-        case pds::tools::ToolId::ToggleCurve: iconName = "toggle_curve"; break;
-        case pds::tools::ToolId::ArcTool: iconName = "arc"; break;
-        case pds::tools::ToolId::RoundCorner: iconName = "round_corner"; break;
-        case pds::tools::ToolId::SeamAllowance: iconName = "seam"; break;
-        case pds::tools::ToolId::RemoveSeam: iconName = "remove_seam"; break;
-        case pds::tools::ToolId::AddNotch: iconName = "notch"; break;
-        case pds::tools::ToolId::AddNotchOnPoint: iconName = "notch_point"; break;
-        case pds::tools::ToolId::DrillHole: iconName = "drill"; break;
-        case pds::tools::ToolId::InternalLine: iconName = "internal_line"; break;
-        case pds::tools::ToolId::InternalCircle: iconName = "internal_circle"; break;
-        case pds::tools::ToolId::DartTool: iconName = "dart"; break;
-        case pds::tools::ToolId::CreatePleat: iconName = "pleat"; break;
-        case pds::tools::ToolId::AddFullness: iconName = "fullness"; break;
-        case pds::tools::ToolId::CutPiece: iconName = "cut"; break;
-        case pds::tools::ToolId::JoinPieces: iconName = "join"; break;
-        case pds::tools::ToolId::RotatePiece: iconName = "rotate"; break;
-        case pds::tools::ToolId::Grainline: iconName = "grainline"; break;
-        case pds::tools::ToolId::MeasureDistance: iconName = "measure"; break;
-        case pds::tools::ToolId::WalkPiece: iconName = "walk"; break;
-        case pds::tools::ToolId::DeleteEntity: iconName = "delete"; break;
-        default: iconName = "select"; break;
-    }
+    const auto& info = pds::tools::toolInfo(tools_.activeTool());
+    QString iconName = (info.iconId && info.iconId[0] != '\0') ? QString::fromLatin1(info.iconId) : QStringLiteral("select");
 
     const QString hint = QString::fromStdString(tools_.activeToolCursorHint());
     const QPointF anchor = cursorScreenPos_ + QPointF(18.0, 10.0);
@@ -1082,6 +1267,18 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
     mix(static_cast<uint64_t>(showSegLengths_ ? 1 : 0));
     mix(static_cast<uint64_t>(showOriginalDiff_ ? 1 : 0));
     mix(static_cast<uint64_t>(tools_.viewingHiddenSpace() ? 1 : 0));
+    mix(static_cast<uint64_t>(
+        (viewFlags_.showBoundary ? 1ull : 0ull) | (viewFlags_.showSeam ? 2ull : 0ull) |
+        (viewFlags_.showInternals ? 4ull : 0ull) | (viewFlags_.showNotches ? 8ull : 0ull) |
+        (viewFlags_.showDrills ? 16ull : 0ull) | (viewFlags_.showDarts ? 32ull : 0ull) |
+        (viewFlags_.showPleats ? 64ull : 0ull) | (viewFlags_.showGrainline ? 128ull : 0ull) |
+        (viewFlags_.showTexts ? 256ull : 0ull) | (viewFlags_.showTrackLines ? 512ull : 0ull) |
+        (viewFlags_.showConstraints ? 1024ull : 0ull) | (viewFlags_.showPointNumbers ? 2048ull : 0ull) |
+        (viewFlags_.showSegmentLengths ? 4096ull : 0ull) | (viewFlags_.showGrid ? 8192ull : 0ull)));
+    mix(static_cast<uint64_t>(highlightedSegments_.size()));
+    for (const auto& ht : highlightedSegments_) { mix(ht.pieceId); mix(static_cast<uint64_t>(ht.segIdx)); }
+    mix(static_cast<uint64_t>(doc.equalConstraints.size()));
+    mix(static_cast<uint64_t>(doc.pointConnections.size()));
     mix(lineStyleConfig_.hash());
     mix(static_cast<uint64_t>(walkActive ? 1 : 0));
     mix(static_cast<uint64_t>(walkingOriginId));
@@ -1095,7 +1292,10 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
     for (const auto& ir : sel.internals) { mix(ir.first); mix(ir.second); }
     for (const auto& pc : doc.pieces) {
         mix(pc.id);
-        mix((pc.visible ? 1ull : 0ull) | (pc.seamVisible ? 2ull : 0ull) | (pc.isCutLinePrimary ? 4ull : 0ull));
+        mix((pc.visible ? 1ull : 0ull) | (pc.seamVisible ? 2ull : 0ull) |
+            (pc.isCutLinePrimary ? 4ull : 0ull) | (pc.inWorkspace ? 8ull : 0ull) |
+            (pc.locked ? 16ull : 0ull) | (static_cast<uint64_t>(pc.trackLines.size()) << 8) |
+            (static_cast<uint64_t>(pc.darts.size()) << 16) | (static_cast<uint64_t>(pc.pleats.size()) << 24));
     }
 
     const double dpr = devicePixelRatioF();
@@ -1127,7 +1327,9 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
         bgCache_.fill(bg);
 
         QPainter sp(&bgCache_);
-        drawGridAndAxes(sp, viewWorld);
+        if (viewFlags_.showGrid) {
+            drawGridAndAxes(sp, viewWorld);
+        }
 
         // Adaptive chord tolerance from current zoom level (sharp smooth curves even when zoomed in)
         const double chordTol = std::clamp(0.30 / std::max(0.01, zoom_), 0.05, 4.0);
@@ -1174,6 +1376,7 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
         for (size_t i = 0; i < doc.pieces.size(); ++i) {
             const auto& piece = doc.pieces[i];
             if (piece.visible == viewingHiddenSpace) continue;
+            if (!viewingHiddenSpace && !piece.inWorkspace) continue;
             auto it = cacheIndexById_.find(piece.id);
             if (it == cacheIndexById_.end()) continue;
             const auto& cp = cachedPieces_[it->second];
@@ -1186,7 +1389,7 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
             const bool pieceHasNonZeroSeam = std::any_of(
                 piece.boundary.begin(), piece.boundary.end(),
                 [](const pds::geo::ContourPoint& cp) { return cp.seamAllowance > 1e-4; });
-            const bool hasSeam = showSeam_ && piece.seamVisible && pieceHasNonZeroSeam &&
+            const bool hasSeam = showSeam_ && viewFlags_.showSeam && piece.seamVisible && pieceHasNonZeroSeam &&
                                  cp.worldCutPoly.size() >= 3 && cp.worldSewPoly.size() >= 3;
             const double scrSpan = std::max(cp.worldBBox.width(), cp.worldBBox.height()) * zoom_;
             const bool drawSecondary = !(denseScene && scrSpan < 260.0);
@@ -1204,36 +1407,40 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
                 lineStyleConfig_.primaryOutline, lineStyleConfig_.dashScale, false, isSel ? 0.55 : 0.0);
 
             if (isWalkOrigin) sp.setOpacity(0.42);
-            if (hasSeam) {
-                const QPolygonF& cutDraw = (denseScene && scrSpan < 260.0) ? cp.worldCutLod : cp.worldCutPoly;
-                if (piece.isCutLinePrimary) {
-                    sp.setPen(fabCutPrimaryPen);
-                    sp.drawPolygon(cutDraw);
-                    if (drawSecondary) {
-                        sp.setBrush(Qt::NoBrush);
-                        sp.setPen(sewSecondaryPen);
-                        sp.drawPolygon(cp.worldSewPoly);
+            if (viewFlags_.showBoundary) {
+                if (hasSeam) {
+                    const QPolygonF& cutDraw = (denseScene && scrSpan < 260.0) ? cp.worldCutLod : cp.worldCutPoly;
+                    if (piece.isCutLinePrimary) {
+                        sp.setPen(fabCutPrimaryPen);
+                        sp.drawPolygon(cutDraw);
+                        if (drawSecondary) {
+                            sp.setBrush(Qt::NoBrush);
+                            sp.setPen(sewSecondaryPen);
+                            sp.drawPolygon(cp.worldSewPoly);
+                        }
+                    } else {
+                        sp.setPen(cutSecondaryPen);
+                        sp.drawPolygon(cutDraw);
+                        if (drawSecondary) {
+                            sp.setBrush(Qt::NoBrush);
+                            sp.setPen(fabPrimaryPen);
+                            sp.drawPolygon(cp.worldSewPoly);
+                        }
                     }
-                } else {
-                    sp.setPen(cutSecondaryPen);
-                    sp.drawPolygon(cutDraw);
-                    if (drawSecondary) {
-                        sp.setBrush(Qt::NoBrush);
-                        sp.setPen(fabPrimaryPen);
-                        sp.drawPolygon(cp.worldSewPoly);
-                    }
+                } else if (cp.worldSewPoly.size() >= 3) {
+                    sp.setPen(piece.isCutLinePrimary ? fabCutPrimaryPen : fabPrimaryPen);
+                    sp.drawPolygon(cp.worldSewPoly);
                 }
-            } else if (cp.worldSewPoly.size() >= 3) {
-                sp.setPen(piece.isCutLinePrimary ? fabCutPrimaryPen : fabPrimaryPen);
-                sp.drawPolygon(cp.worldSewPoly);
             }
             if (isWalkOrigin) sp.setOpacity(1.0);
 
-            if (!piece.internals.empty()) {
+            if (viewFlags_.showInternals && !piece.internals.empty()) {
                 sp.setBrush(Qt::NoBrush);
                 for (size_t k = 0; k < piece.internals.size(); ++k) {
                     const auto& in = piece.internals[k];
                     if (in.points.empty()) continue;
+                    if (in.kind == InternalKind::Dart && !viewFlags_.showDarts) continue;
+                    if (in.kind == InternalKind::PleatLine && !viewFlags_.showPleats) continue;
                     const bool inSel = sel.internals.count({piece.id, in.id}) > 0;
                     if (in.closed && in.seamVisible && in.cachedSeamOutline.size() >= 3 &&
                         k < cp.internalSeamPrimWorld.size() && !cp.internalSeamPrimWorld[k].isEmpty()) {
@@ -1274,6 +1481,7 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
         }
 
         sp.setRenderHint(QPainter::Antialiasing, true);
+        drawConstraintsOverlay(sp, viewWorld);
         drawRulers(sp);
         drawSeamLegend(sp);
         if (tools_.viewingHiddenSpace()) {
@@ -1370,24 +1578,31 @@ void CadCanvasWidget::mousePressEvent(QMouseEvent* event) {
 
 void CadCanvasWidget::showContextMenu(const QPoint& globalPos) {
     QMenu menu(this);
+    auto addTool = [&](QMenu* m, const QString& label, pds::tools::ToolId tid) {
+        auto* a = m->addAction(label);
+        connect(a, &QAction::triggered, this, [this, tid]() { emit toolChangeRequested(tid); });
+    };
+    auto addAct = [&](QMenu* m, const QString& label, const QString& id) {
+        auto* a = m->addAction(label);
+        connect(a, &QAction::triggered, this, [this, id]() { emit contextActionRequested(id); });
+    };
+
+    const auto& sel = tools_.selection();
 
     if (tools_.isWalkPairActive()) {
-        auto addAct = [&](const QString& label, const QString& id) {
-            auto* a = menu.addAction(label);
-            connect(a, &QAction::triggered, this, [this, id]() { emit contextActionRequested(id); });
-        };
-        addAct(QStringLiteral("步行状态及选项 (Ctrl+W)"), "walk_options_ctrl_w");
-        addAct(QStringLiteral("切换走边方向 (F11)"), "walk_direction");
+        addAct(&menu, QStringLiteral("步行状态及选项 (Ctrl+W)"), "walk_options_ctrl_w");
+        addAct(&menu, QStringLiteral("切换走边方向 (F11)"), "walk_direction");
         menu.addSeparator();
-        addAct(QStringLiteral("双片打眼刀 (F12)"), "walk_notch_f12");
-        addAct(QStringLiteral("固定片眼刀 (Ctrl+F12)"), "walk_notch_stat");
-        addAct(QStringLiteral("移动片眼刀 (Shift+F12)"), "walk_notch_walk");
+        addAct(&menu, QStringLiteral("双片打眼刀 (F12)"), "walk_notch_f12");
+        addAct(&menu, QStringLiteral("固定片眼刀 (Ctrl+F12)"), "walk_notch_stat");
+        addAct(&menu, QStringLiteral("移动片眼刀 (Shift+F12)"), "walk_notch_walk");
         menu.addSeparator();
-        addAct(QStringLiteral("保留移动片当前位置"), "walk_commit");
-        addAct(QStringLiteral("结束走边并复位"), "walk_cancel");
-    } else if (tools_.activeTool() == pds::tools::ToolId::InternalLine &&
-               tools_.preview().hasRubberBand && !tools_.preview().rubberPoints.empty()) {
-        auto* fin = menu.addAction(QStringLiteral("完成内部线绘制"));
+        addAct(&menu, QStringLiteral("保留移动片当前位置"), "walk_commit");
+        addAct(&menu, QStringLiteral("结束走边并复位"), "walk_cancel");
+    } else if ((tools_.activeTool() == pds::tools::ToolId::InternalLine ||
+                tools_.activeTool() == pds::tools::ToolId::TracePiece) &&
+               (tools_.preview().hasRubberBand || !tools_.pendingTraceChain().empty())) {
+        auto* fin = menu.addAction(QStringLiteral("完成当前绘制/描绘"));
         connect(fin, &QAction::triggered, this, [this]() {
             if (tools_.onRightClickFinish()) {
                 invalidateCache();
@@ -1396,36 +1611,117 @@ void CadCanvasWidget::showContextMenu(const QPoint& globalPos) {
             }
             update();
         });
-        auto* esc = menu.addAction(QStringLiteral("取消当前绘制 (Esc)"));
-        connect(esc, &QAction::triggered, this, [this]() { emit contextActionRequested("escape_select"); });
-    } else {
-        auto addTool = [&](const QString& label, pds::tools::ToolId tid) {
-            auto* a = menu.addAction(label);
-            connect(a, &QAction::triggered, this, [this, tid]() { emit toolChangeRequested(tid); });
-        };
-        auto addAct = [&](const QString& label, const QString& id) {
-            auto* a = menu.addAction(label);
-            connect(a, &QAction::triggered, this, [this, id]() { emit contextActionRequested(id); });
-        };
-        addTool(QStringLiteral("移动点 (M)"), pds::tools::ToolId::MovePoint);
-        addTool(QStringLiteral("框选多点 (Q)"), pds::tools::ToolId::MultiMove);
-        addTool(QStringLiteral("切换弧线/尖角 (Shift+O)"), pds::tools::ToolId::ToggleCurve);
+        addAct(&menu, QStringLiteral("取消当前操作 (Esc)"), "escape_select");
+    } else if (!sel.points.empty()) {
+        // Context 1: Selected Point(s)
+        addTool(&menu, QStringLiteral("移动点 (M)"), pds::tools::ToolId::MovePoint);
+        addTool(&menu, QStringLiteral("沿线滑动点 (Shift+M)"), pds::tools::ToolId::SlidePoint);
+        addTool(&menu, QStringLiteral("切换弧线/尖角 (Shift+O)"), pds::tools::ToolId::ToggleCurve);
         menu.addSeparator();
-        addTool(QStringLiteral("加缝份 (S)"), pds::tools::ToolId::SeamAllowance);
-        addAct(QStringLiteral("切换内外缝边 (F5)"), "toggle_sew_cut_f5");
-        addAct(QStringLiteral("交换净/毛几何 (Shift+F5)"), "swap_sew_cut");
-        addTool(QStringLiteral("加刀口 (N)"), pds::tools::ToolId::AddNotch);
-        addTool(QStringLiteral("拼合走边 (W)"), pds::tools::ToolId::WalkPiece);
+        addTool(&menu, QStringLiteral("圆角倒角 (Ctrl+R)"), pds::tools::ToolId::RoundCorner);
+        addTool(&menu, QStringLiteral("切角倒角"), pds::tools::ToolId::ChamferCorner);
+        addAct(&menu, QStringLiteral("13 种工业缝角... (Alt+S)"), "seam_corner_dlg");
+        addTool(&menu, QStringLiteral("点上加刀口 (Shift+N)"), pds::tools::ToolId::AddNotchOnPoint);
         menu.addSeparator();
-        addAct(QStringLiteral("删除选中 (Del)"), "delete_selection");
-        if (!tools_.selection().pieceIds.empty()) {
-            if (tools_.viewingHiddenSpace()) {
-                addAct(QStringLiteral("移回显示空间（显示）"), "show_selected_pieces");
-            } else {
-                addAct(QStringLiteral("移入隐藏空间（隐藏）"), "hide_selected_pieces");
-            }
+        addAct(&menu, QStringLiteral("水平对齐点"), "align_points_h");
+        addAct(&menu, QStringLiteral("垂直对齐点"), "align_points_v");
+        addTool(&menu, QStringLiteral("沿参考线对齐 (Shift+G)"), pds::tools::ToolId::AlignByLine);
+        addTool(&menu, QStringLiteral("跨片点连接约束 (Alt+C)"), pds::tools::ToolId::PointConnection);
+        menu.addSeparator();
+        addAct(&menu, QStringLiteral("删除选中点 (Del)"), "delete_selection");
+        addAct(&menu, QStringLiteral("返回选择工具 (Z)"), "escape_select");
+    } else if (!sel.segments.empty()) {
+        // Context 2: Selected Segment(s)
+        addTool(&menu, QStringLiteral("线上加点 (O)"), pds::tools::ToolId::AddPoint);
+        addTool(&menu, QStringLiteral("精确修改段长"), pds::tools::ToolId::SegmentLength);
+        addTool(&menu, QStringLiteral("平行移动边 (Ctrl+Shift+M)"), pds::tools::ToolId::MoveParallel);
+        menu.addSeparator();
+        addTool(&menu, QStringLiteral("加改缝份 (S)"), pds::tools::ToolId::SeamAllowance);
+        addTool(&menu, QStringLiteral("匹配/复制缝份"), pds::tools::ToolId::MatchSeam);
+        addTool(&menu, QStringLiteral("加刀口 (N)"), pds::tools::ToolId::AddNotch);
+        addTool(&menu, QStringLiteral("沿线均布刀口 (Ctrl+Shift+N)"), pds::tools::ToolId::NotchAlongSeg);
+        addTool(&menu, QStringLiteral("沿线均布钮位"), pds::tools::ToolId::ButtonAlongSeg);
+        menu.addSeparator();
+        addAct(&menu, QStringLiteral("参数化建省/转省..."), "dart_param_dlg");
+        addAct(&menu, QStringLiteral("参数化生褶/多褶..."), "pleat_param_dlg");
+        addTool(&menu, QStringLiteral("设为对称半片 (H)"), pds::tools::ToolId::HalfFold);
+        addAct(&menu, QStringLiteral("边转水平"), "seg_horiz");
+        addAct(&menu, QStringLiteral("边转垂直"), "seg_vert");
+        menu.addSeparator();
+        addTool(&menu, QStringLiteral("长度比对 (5)"), pds::tools::ToolId::CompareSegments);
+        addTool(&menu, QStringLiteral("相等线段约束 (Alt+E)"), pds::tools::ToolId::EqualSegments);
+        addTool(&menu, QStringLiteral("拼合走边 (W)"), pds::tools::ToolId::WalkPiece);
+        addTool(&menu, QStringLiteral("多段连续步行 (Alt+Shift+W)"), pds::tools::ToolId::WalkSegments);
+        menu.addSeparator();
+        addAct(&menu, QStringLiteral("返回选择工具 (Z)"), "escape_select");
+    } else if (!sel.internals.empty()) {
+        // Context 3: Selected Internal(s)
+        addTool(&menu, QStringLiteral("延伸内部线 (E)"), pds::tools::ToolId::ExtendInternal);
+        addTool(&menu, QStringLiteral("修剪内部线 (Shift+E)"), pds::tools::ToolId::TrimInternal);
+        addTool(&menu, QStringLiteral("沿内部线剪开 (Ctrl+Shift+C)"), pds::tools::ToolId::CutByInternal);
+        addTool(&menu, QStringLiteral("提取内部建新片 (B)"), pds::tools::ToolId::BuildPiece);
+        menu.addSeparator();
+        addTool(&menu, QStringLiteral("内部转缝份"), pds::tools::ToolId::ConvertInternalToSeam);
+        addAct(&menu, QStringLiteral("切换内部图形内外缝 (F5)"), "toggle_internal_seam_f5");
+        menu.addSeparator();
+        addAct(&menu, QStringLiteral("删除选中内部线 (Del)"), "delete_selection");
+        addAct(&menu, QStringLiteral("返回选择工具 (Z)"), "escape_select");
+    } else if (!sel.pieceIds.empty()) {
+        // Context 4: Selected Piece(s)
+        addAct(&menu, QStringLiteral("裁片属性..."), "piece_props");
+        addAct(&menu, QStringLiteral("锁定/解锁裁片 (F3)"), "toggle_lock_piece");
+        menu.addSeparator();
+        addAct(&menu, QStringLiteral("基本缝份设置..."), "basic_seam_dlg");
+        addAct(&menu, QStringLiteral("13 种工业缝角... (Alt+S)"), "seam_corner_dlg");
+        addAct(&menu, QStringLiteral("切换内外缝边 (F5)"), "toggle_sew_cut_f5");
+        addAct(&menu, QStringLiteral("交换净/毛几何 (Shift+F5)"), "swap_sew_cut");
+        menu.addSeparator();
+        addAct(&menu, QStringLiteral("缩水率/比例缩放..."), "scale_piece_dlg");
+        addAct(&menu, QStringLiteral("水平翻转 (=)"), "flip_h");
+        addAct(&menu, QStringLiteral("垂直翻转 (Shift+=)"), "flip_v");
+        addAct(&menu, QStringLiteral("逆旋 15°"), "rotate_ccw_step");
+        addAct(&menu, QStringLiteral("顺旋 15°"), "rotate_cw_step");
+        addAct(&menu, QStringLiteral("保存痕迹线对比 (Alt+T)"), "track_line_save");
+        menu.addSeparator();
+        auto* libMenu = menu.addMenu(QStringLiteral("纸样库双缓冲更新"));
+        addAct(libMenu, QStringLiteral("回存覆盖纸样库"), "lib_replace");
+        addAct(libMenu, QStringLiteral("刷新纸样库副本"), "lib_refresh");
+        addAct(libMenu, QStringLiteral("从纸样库还原工作区"), "lib_revert");
+        addAct(libMenu, QStringLiteral("另存为新纸样库裁片"), "lib_save_new");
+        addAct(libMenu, QStringLiteral("分离为独立裁片 (F9)"), "lib_separate");
+        addAct(libMenu, QStringLiteral("从工作区收起至缩略栏"), "lib_remove_workspace");
+        menu.addSeparator();
+        addAct(&menu, QStringLiteral("复制裁片 (Ctrl+C)"), "edit_copy");
+        addAct(&menu, QStringLiteral("粘贴裁片 (Ctrl+V)"), "edit_paste");
+        if (tools_.viewingHiddenSpace()) {
+            addAct(&menu, QStringLiteral("移回显示空间"), "show_selected_pieces");
+        } else {
+            addAct(&menu, QStringLiteral("移入隐藏空间"), "hide_selected_pieces");
         }
-        addAct(QStringLiteral("返回选择工具 (Z)"), "escape_select");
+        addAct(&menu, QStringLiteral("删除裁片 (Del)"), "delete_selection");
+    } else {
+        // Context 5: Empty Canvas
+        addAct(&menu, QStringLiteral("全图适应 (Home)"), "view_fit");
+        addAct(&menu, QStringLiteral("按排工作区 (Ctrl+K)"), "arrange_workspace");
+        addAct(&menu, QStringLiteral("散开裁片"), "spread_pieces");
+        addAct(&menu, QStringLiteral("聚拢裁片"), "gather_pieces");
+        menu.addSeparator();
+        addAct(&menu, QStringLiteral("粘贴裁片 (Ctrl+V)"), "edit_paste");
+        addAct(&menu, QStringLiteral("纸样库全部调入工作区"), "lib_move_all_in");
+        addAct(&menu, QStringLiteral("保存固定摆放位置"), "save_placement");
+        addAct(&menu, QStringLiteral("恢复固定摆放位置"), "restore_placement");
+        menu.addSeparator();
+        auto* newMenu = menu.addMenu(QStringLiteral("新建参数化原型裁片"));
+        addAct(newMenu, QStringLiteral("矩形裁片..."), "new_rect_piece");
+        addAct(newMenu, QStringLiteral("圆形裁片..."), "new_circle_piece");
+        addAct(newMenu, QStringLiteral("多边形裁片..."), "new_polygon_piece");
+        addAct(newMenu, QStringLiteral("扇形/伞裙裁片..."), "new_sector_piece");
+        addAct(newMenu, QStringLiteral("弧形腰头/领片..."), "new_arc_piece");
+        addAct(newMenu, QStringLiteral("螺旋荷叶边裁片..."), "new_spiral_piece");
+        addAct(newMenu, QStringLiteral("插角片..."), "gusset_tool");
+        menu.addSeparator();
+        addAct(&menu, QStringLiteral("视图显隐与可选矩阵 (F10)"), "panel_view_f10");
+        addAct(&menu, QStringLiteral("系统首选项 (\\)"), "open_preferences");
     }
     menu.exec(globalPos);
 }

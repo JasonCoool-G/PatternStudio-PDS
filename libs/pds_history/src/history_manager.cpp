@@ -164,6 +164,289 @@ TextAnnotation jsonToText(const QJsonObject& o) {
     return t;
 }
 
+QJsonObject dartSpecToJson(const DartSpec& d) {
+    QJsonObject o;
+    o.insert("id", static_cast<qint64>(d.id));
+    if (!d.name.empty()) o.insert("name", QString::fromStdString(d.name));
+    o.insert("apex", vec2ToJson(d.apexLocal));
+    o.insert("l1", static_cast<qint64>(d.leg1PointId));
+    o.insert("l2", static_cast<qint64>(d.leg2PointId));
+    o.insert("cap", static_cast<qint64>(d.capPointId));
+    o.insert("inId", static_cast<qint64>(d.internalId));
+    o.insert("drId", static_cast<qint64>(d.drillId));
+    o.insert("dir", static_cast<int>(d.foldDir));
+    o.insert("w", finiteOr(d.widthMm, 24.0));
+    o.insert("d", finiteOr(d.depthMm, 90.0));
+    if (d.isClosed) o.insert("closed", true);
+    if (!d.hasCap) o.insert("hasCap", false);
+    return o;
+}
+
+DartSpec jsonToDartSpec(const QJsonObject& o) {
+    DartSpec d;
+    d.id = static_cast<EntityId>(o.value("id").toInteger(0));
+    d.name = o.value("name").toString().toStdString();
+    d.apexLocal = jsonToVec2(o.value("apex").toObject());
+    d.leg1PointId = static_cast<EntityId>(o.value("l1").toInteger(0));
+    d.leg2PointId = static_cast<EntityId>(o.value("l2").toInteger(0));
+    d.capPointId = static_cast<EntityId>(o.value("cap").toInteger(0));
+    d.internalId = static_cast<EntityId>(o.value("inId").toInteger(0));
+    d.drillId = static_cast<EntityId>(o.value("drId").toInteger(0));
+    d.foldDir = static_cast<DartFoldDir>(o.value("dir").toInt(0));
+    d.widthMm = finiteOr(o.value("w").toDouble(24.0), 24.0);
+    d.depthMm = finiteOr(o.value("d").toDouble(90.0), 90.0);
+    d.isClosed = o.value("closed").toBool(false);
+    d.hasCap = o.value("hasCap").toBool(true);
+    return d;
+}
+
+QJsonObject pleatSpecToJson(const PleatSpec& pl) {
+    QJsonObject o;
+    o.insert("id", static_cast<qint64>(pl.id));
+    if (!pl.name.empty()) o.insert("name", QString::fromStdString(pl.name));
+    o.insert("kind", static_cast<int>(pl.kind));
+    o.insert("seg", pl.anchorSegIdx);
+    o.insert("t", finiteOr(pl.anchorT, 0.5));
+    o.insert("top", vec2ToJson(pl.topAnchorLocal));
+    o.insert("bot", vec2ToJson(pl.bottomAnchorLocal));
+    o.insert("td", finiteOr(pl.topDepthMm, 20.0));
+    o.insert("bd", finiteOr(pl.bottomDepthMm, 20.0));
+    o.insert("fr", pl.foldRight);
+    o.insert("open", pl.isOpen);
+    QJsonArray caps, ins, nts;
+    for (EntityId id : pl.capPointIds) caps.append(static_cast<qint64>(id));
+    for (EntityId id : pl.internalIds) ins.append(static_cast<qint64>(id));
+    for (EntityId id : pl.notchIds) nts.append(static_cast<qint64>(id));
+    if (!caps.isEmpty()) o.insert("caps", caps);
+    if (!ins.isEmpty()) o.insert("ins", ins);
+    if (!nts.isEmpty()) o.insert("nts", nts);
+    return o;
+}
+
+PleatSpec jsonToPleatSpec(const QJsonObject& o) {
+    PleatSpec pl;
+    pl.id = static_cast<EntityId>(o.value("id").toInteger(0));
+    pl.name = o.value("name").toString().toStdString();
+    pl.kind = static_cast<PleatKind>(o.value("kind").toInt(0));
+    pl.anchorSegIdx = o.value("seg").toInt(0);
+    pl.anchorT = finiteOr(o.value("t").toDouble(0.5), 0.5);
+    pl.topAnchorLocal = jsonToVec2(o.value("top").toObject());
+    pl.bottomAnchorLocal = jsonToVec2(o.value("bot").toObject());
+    pl.topDepthMm = finiteOr(o.value("td").toDouble(20.0), 20.0);
+    pl.bottomDepthMm = finiteOr(o.value("bd").toDouble(20.0), 20.0);
+    pl.foldRight = o.value("fr").toBool(true);
+    pl.isOpen = o.value("open").toBool(true);
+    for (const auto& v : o.value("caps").toArray()) pl.capPointIds.push_back(static_cast<EntityId>(v.toInteger(0)));
+    for (const auto& v : o.value("ins").toArray()) pl.internalIds.push_back(static_cast<EntityId>(v.toInteger(0)));
+    for (const auto& v : o.value("nts").toArray()) pl.notchIds.push_back(static_cast<EntityId>(v.toInteger(0)));
+    return pl;
+}
+
+QJsonObject trackLineToJson(const TrackLineSnapshot& tr) {
+    QJsonObject o;
+    o.insert("id", static_cast<qint64>(tr.id));
+    if (!tr.label.empty()) o.insert("label", QString::fromStdString(tr.label));
+    o.insert("closed", tr.closed);
+    QJsonArray pts;
+    for (const auto& v : tr.localPolyline) {
+        QJsonArray xy;
+        xy.append(finiteOr(v.x));
+        xy.append(finiteOr(v.y));
+        pts.append(xy);
+    }
+    o.insert("pts", pts);
+    return o;
+}
+
+TrackLineSnapshot jsonToTrackLine(const QJsonObject& o) {
+    TrackLineSnapshot tr;
+    tr.id = static_cast<EntityId>(o.value("id").toInteger(0));
+    tr.label = o.value("label").toString().toStdString();
+    tr.closed = o.value("closed").toBool(true);
+    for (const auto& v : o.value("pts").toArray()) {
+        if (v.isArray()) {
+            const QJsonArray xy = v.toArray();
+            if (xy.size() >= 2) {
+                tr.localPolyline.emplace_back(finiteOr(xy[0].toDouble()), finiteOr(xy[1].toDouble()));
+            }
+        }
+    }
+    return tr;
+}
+
+QJsonObject segTargetToJson(const SegmentTarget& st) {
+    QJsonObject o;
+    o.insert("p", static_cast<qint64>(st.pieceId));
+    o.insert("s", st.segIdx);
+    if (st.reverse) o.insert("r", true);
+    return o;
+}
+
+SegmentTarget jsonToSegTarget(const QJsonObject& o) {
+    SegmentTarget st;
+    st.pieceId = static_cast<EntityId>(o.value("p").toInteger(0));
+    st.segIdx = o.value("s").toInt(-1);
+    st.reverse = o.value("r").toBool(false);
+    return st;
+}
+
+QJsonObject equalConstraintToJson(const EqualSegmentConstraint& c) {
+    QJsonObject o;
+    o.insert("id", static_cast<qint64>(c.id));
+    if (!c.name.empty()) o.insert("name", QString::fromStdString(c.name));
+    o.insert("tol", finiteOr(c.toleranceMm, 0.25));
+    if (!c.enabled) o.insert("en", false);
+    QJsonArray arr;
+    for (const auto& t : c.targets) arr.append(segTargetToJson(t));
+    o.insert("targets", arr);
+    return o;
+}
+
+EqualSegmentConstraint jsonToEqualConstraint(const QJsonObject& o) {
+    EqualSegmentConstraint c;
+    c.id = static_cast<EntityId>(o.value("id").toInteger(0));
+    c.name = o.value("name").toString().toStdString();
+    c.toleranceMm = finiteOr(o.value("tol").toDouble(0.25), 0.25);
+    c.enabled = o.value("en").toBool(true);
+    for (const auto& v : o.value("targets").toArray()) {
+        if (v.isObject()) c.targets.push_back(jsonToSegTarget(v.toObject()));
+    }
+    return c;
+}
+
+QJsonObject pointConnToJson(const PointConnectionConstraint& c) {
+    QJsonObject o;
+    o.insert("id", static_cast<qint64>(c.id));
+    if (!c.name.empty()) o.insert("name", QString::fromStdString(c.name));
+    o.insert("pA", static_cast<qint64>(c.pieceA));
+    o.insert("ptA", static_cast<qint64>(c.pointA));
+    o.insert("pB", static_cast<qint64>(c.pieceB));
+    o.insert("ptB", static_cast<qint64>(c.pointB));
+    if (c.maintainTangent) o.insert("tan", true);
+    if (!c.enabled) o.insert("en", false);
+    return o;
+}
+
+PointConnectionConstraint jsonToPointConn(const QJsonObject& o) {
+    PointConnectionConstraint c;
+    c.id = static_cast<EntityId>(o.value("id").toInteger(0));
+    c.name = o.value("name").toString().toStdString();
+    c.pieceA = static_cast<EntityId>(o.value("pA").toInteger(0));
+    c.pointA = static_cast<EntityId>(o.value("ptA").toInteger(0));
+    c.pieceB = static_cast<EntityId>(o.value("pB").toInteger(0));
+    c.pointB = static_cast<EntityId>(o.value("ptB").toInteger(0));
+    c.maintainTangent = o.value("tan").toBool(false);
+    c.enabled = o.value("en").toBool(true);
+    return c;
+}
+
+QJsonObject bookmarkToJson(const WorkspacePlacementBookmark& bm) {
+    QJsonObject o;
+    o.insert("id", static_cast<qint64>(bm.id));
+    o.insert("name", QString::fromStdString(bm.name));
+    QJsonArray arr;
+    for (const auto& rec : bm.poses) {
+        QJsonObject po;
+        po.insert("p", static_cast<qint64>(rec.pieceId));
+        po.insert("tx", finiteOr(rec.transform.translation.x));
+        po.insert("ty", finiteOr(rec.transform.translation.y));
+        po.insert("r", finiteOr(rec.transform.rotationRad));
+        if (rec.transform.mirrorX) po.insert("mx", true);
+        arr.append(po);
+    }
+    o.insert("poses", arr);
+    return o;
+}
+
+WorkspacePlacementBookmark jsonToBookmark(const QJsonObject& o) {
+    WorkspacePlacementBookmark bm;
+    bm.id = static_cast<EntityId>(o.value("id").toInteger(0));
+    bm.name = o.value("name").toString("默认位置").toStdString();
+    for (const auto& v : o.value("poses").toArray()) {
+        if (!v.isObject()) continue;
+        const QJsonObject po = v.toObject();
+        PiecePoseRecord rec;
+        rec.pieceId = static_cast<EntityId>(po.value("p").toInteger(0));
+        rec.transform.translation.x = finiteOr(po.value("tx").toDouble(0.0));
+        rec.transform.translation.y = finiteOr(po.value("ty").toDouble(0.0));
+        rec.transform.rotationRad = finiteOr(po.value("r").toDouble(0.0));
+        rec.transform.mirrorX = po.value("mx").toBool(false);
+        bm.poses.push_back(rec);
+    }
+    return bm;
+}
+
+QJsonObject compareGroupToJson(const CompareLengthGroup& cg) {
+    QJsonObject o;
+    o.insert("id", static_cast<qint64>(cg.id));
+    o.insert("name", QString::fromStdString(cg.name));
+    if (!cg.useSewLine) o.insert("sew", false);
+    QJsonArray plusArr, minusArr;
+    for (const auto& s : cg.plusSegments) plusArr.append(segTargetToJson(s));
+    for (const auto& s : cg.minusSegments) minusArr.append(segTargetToJson(s));
+    if (!plusArr.isEmpty()) o.insert("plus", plusArr);
+    if (!minusArr.isEmpty()) o.insert("minus", minusArr);
+    return o;
+}
+
+CompareLengthGroup jsonToCompareGroup(const QJsonObject& o) {
+    CompareLengthGroup cg;
+    cg.id = static_cast<EntityId>(o.value("id").toInteger(0));
+    cg.name = o.value("name").toString("比对组 1").toStdString();
+    cg.useSewLine = o.value("sew").toBool(true);
+    for (const auto& v : o.value("plus").toArray()) {
+        if (v.isObject()) cg.plusSegments.push_back(jsonToSegTarget(v.toObject()));
+    }
+    for (const auto& v : o.value("minus").toArray()) {
+        if (v.isObject()) cg.minusSegments.push_back(jsonToSegTarget(v.toObject()));
+    }
+    return cg;
+}
+
+QJsonObject pomItemToJson(const PomMeasurementItem& pm) {
+    QJsonObject o;
+    o.insert("id", static_cast<qint64>(pm.id));
+    if (!pm.code.empty()) o.insert("code", QString::fromStdString(pm.code));
+    if (!pm.nameZh.empty()) o.insert("zh", QString::fromStdString(pm.nameZh));
+    if (!pm.nameEn.empty()) o.insert("en", QString::fromStdString(pm.nameEn));
+    o.insert("kind", static_cast<int>(pm.kind));
+    if (!pm.segments.empty()) {
+        QJsonArray arr;
+        for (const auto& s : pm.segments) arr.append(segTargetToJson(s));
+        o.insert("segs", arr);
+    }
+    if (pm.pieceA != kInvalidId) o.insert("pA", static_cast<qint64>(pm.pieceA));
+    if (pm.pointA != kInvalidId) o.insert("ptA", static_cast<qint64>(pm.pointA));
+    if (pm.pieceB != kInvalidId) o.insert("pB", static_cast<qint64>(pm.pieceB));
+    if (pm.pointB != kInvalidId) o.insert("ptB", static_cast<qint64>(pm.pointB));
+    o.insert("tgt", finiteOr(pm.targetMm, 0.0));
+    o.insert("tol", finiteOr(pm.toleranceMm, 3.0));
+    o.insert("meas", finiteOr(pm.measuredMm, 0.0));
+    if (!pm.notes.empty()) o.insert("notes", QString::fromStdString(pm.notes));
+    return o;
+}
+
+PomMeasurementItem jsonToPomItem(const QJsonObject& o) {
+    PomMeasurementItem pm;
+    pm.id = static_cast<EntityId>(o.value("id").toInteger(0));
+    pm.code = o.value("code").toString().toStdString();
+    pm.nameZh = o.value("zh").toString().toStdString();
+    pm.nameEn = o.value("en").toString().toStdString();
+    pm.kind = static_cast<PomKind>(o.value("kind").toInt(1));
+    for (const auto& v : o.value("segs").toArray()) {
+        if (v.isObject()) pm.segments.push_back(jsonToSegTarget(v.toObject()));
+    }
+    pm.pieceA = static_cast<EntityId>(o.value("pA").toInteger(0));
+    pm.pointA = static_cast<EntityId>(o.value("ptA").toInteger(0));
+    pm.pieceB = static_cast<EntityId>(o.value("pB").toInteger(0));
+    pm.pointB = static_cast<EntityId>(o.value("ptB").toInteger(0));
+    pm.targetMm = finiteOr(o.value("tgt").toDouble(0.0), 0.0);
+    pm.toleranceMm = finiteOr(o.value("tol").toDouble(3.0), 3.0);
+    pm.measuredMm = finiteOr(o.value("meas").toDouble(0.0), 0.0);
+    pm.notes = o.value("notes").toString().toStdString();
+    return pm;
+}
+
 QJsonObject pieceToJson(const Piece& p) {
     QJsonObject o;
     o.insert("id", static_cast<qint64>(p.id));
@@ -229,6 +512,27 @@ QJsonObject pieceToJson(const Piece& p) {
     tf.insert("r", finiteOr(p.transform.rotationRad));
     if (p.transform.mirrorX) tf.insert("mx", true);
     o.insert("tf", tf);
+
+    // Tier 2 fields (backward compatible)
+    if (!p.darts.empty()) {
+        QJsonArray arr;
+        for (const auto& d : p.darts) arr.append(dartSpecToJson(d));
+        o.insert("darts", arr);
+    }
+    if (!p.pleats.empty()) {
+        QJsonArray arr;
+        for (const auto& pl : p.pleats) arr.append(pleatSpecToJson(pl));
+        o.insert("pleats", arr);
+    }
+    if (!p.trackLines.empty()) {
+        QJsonArray arr;
+        for (const auto& tr : p.trackLines) arr.append(trackLineToJson(tr));
+        o.insert("trackLines", arr);
+    }
+    if (!p.inWorkspace) o.insert("inWorkspace", false);
+    if (p.librarySourceId != kInvalidId) o.insert("librarySourceId", static_cast<qint64>(p.librarySourceId));
+    if (std::fabs(p.seamCornerParamMm) > 1e-6) o.insert("seamCornerParamMm", finiteOr(p.seamCornerParamMm));
+    if (!p.notes.empty()) o.insert("notes", QString::fromStdString(p.notes));
 
     return o;
 }
@@ -297,6 +601,21 @@ Piece jsonToPiece(const QJsonObject& o) {
         p.transform.mirrorX = tf.value("mx").toBool(false);
     }
 
+    // Tier 2 fields (safe defaults for pre-Tier2 files)
+    for (const auto& v : o.value("darts").toArray()) {
+        if (v.isObject()) p.darts.push_back(jsonToDartSpec(v.toObject()));
+    }
+    for (const auto& v : o.value("pleats").toArray()) {
+        if (v.isObject()) p.pleats.push_back(jsonToPleatSpec(v.toObject()));
+    }
+    for (const auto& v : o.value("trackLines").toArray()) {
+        if (v.isObject()) p.trackLines.push_back(jsonToTrackLine(v.toObject()));
+    }
+    p.inWorkspace = o.value("inWorkspace").toBool(true);
+    p.librarySourceId = static_cast<EntityId>(o.value("librarySourceId").toInteger(0));
+    p.seamCornerParamMm = finiteOr(o.value("seamCornerParamMm").toDouble(0.0), 0.0);
+    p.notes = o.value("notes").toString().toStdString();
+
     return p;
 }
 
@@ -328,6 +647,36 @@ QJsonObject docToJson(const PatternDocument& doc) {
             fc.insert(QString::fromStdString(fabric), QString::fromStdString(hex));
         }
         o.insert("fabricColors", fc);
+    }
+    if (!doc.equalConstraints.empty()) {
+        QJsonArray arr;
+        for (const auto& c : doc.equalConstraints) arr.append(equalConstraintToJson(c));
+        o.insert("equalConstraints", arr);
+    }
+    if (!doc.pointConnections.empty()) {
+        QJsonArray arr;
+        for (const auto& c : doc.pointConnections) arr.append(pointConnToJson(c));
+        o.insert("pointConnections", arr);
+    }
+    if (!doc.libraryPieces.empty()) {
+        QJsonArray arr;
+        for (const auto& lp : doc.libraryPieces) arr.append(pieceToJson(lp));
+        o.insert("libraryPieces", arr);
+    }
+    if (!doc.savedPlacements.empty()) {
+        QJsonArray arr;
+        for (const auto& bm : doc.savedPlacements) arr.append(bookmarkToJson(bm));
+        o.insert("savedPlacements", arr);
+    }
+    if (!doc.compareGroups.empty()) {
+        QJsonArray arr;
+        for (const auto& cg : doc.compareGroups) arr.append(compareGroupToJson(cg));
+        o.insert("compareGroups", arr);
+    }
+    if (!doc.pomItems.empty()) {
+        QJsonArray arr;
+        for (const auto& pm : doc.pomItems) arr.append(pomItemToJson(pm));
+        o.insert("pomItems", arr);
     }
     return o;
 }
@@ -365,6 +714,24 @@ bool jsonToDoc(const QJsonObject& o, PatternDocument& outDoc) {
                 doc.fabricColors[it.key().toStdString()] = it.value().toString().toStdString();
             }
         }
+    }
+    for (const auto& v : o.value("equalConstraints").toArray()) {
+        if (v.isObject()) doc.equalConstraints.push_back(jsonToEqualConstraint(v.toObject()));
+    }
+    for (const auto& v : o.value("pointConnections").toArray()) {
+        if (v.isObject()) doc.pointConnections.push_back(jsonToPointConn(v.toObject()));
+    }
+    for (const auto& v : o.value("libraryPieces").toArray()) {
+        if (v.isObject()) doc.libraryPieces.push_back(jsonToPiece(v.toObject()));
+    }
+    for (const auto& v : o.value("savedPlacements").toArray()) {
+        if (v.isObject()) doc.savedPlacements.push_back(jsonToBookmark(v.toObject()));
+    }
+    for (const auto& v : o.value("compareGroups").toArray()) {
+        if (v.isObject()) doc.compareGroups.push_back(jsonToCompareGroup(v.toObject()));
+    }
+    for (const auto& v : o.value("pomItems").toArray()) {
+        if (v.isObject()) doc.pomItems.push_back(jsonToPomItem(v.toObject()));
     }
 
     outDoc = std::move(doc);
@@ -424,6 +791,9 @@ void bumpNextIdFromPiece(PatternDocument& doc, const Piece& p) {
         for (const auto& pt : s.points) bump(pt.id);
     }
     for (const auto& t : p.texts) bump(t.id);
+    for (const auto& d : p.darts) bump(d.id);
+    for (const auto& pl : p.pleats) bump(pl.id);
+    for (const auto& tr : p.trackLines) bump(tr.id);
 }
 
 void applyPiecesDelta(PatternDocument& doc,

@@ -188,7 +188,7 @@ BBox pieceWorldBBox(const Piece& piece) {
 BBox documentWorldBBox(const PatternDocument& doc) {
     BBox b;
     for (const auto& piece : doc.pieces) {
-        if (!piece.visible) continue;
+        if (!piece.visible || !piece.inWorkspace) continue;
         b.expand(pieceWorldBBox(piece));
     }
     return b;
@@ -316,7 +316,7 @@ void ensureValidIds(PatternDocument& doc) {
         if (id == kInvalidId) id = maxId++;
         else if (id >= maxId) maxId = id + 1;
     };
-    for (auto& piece : doc.pieces) {
+    auto fixPiece = [&](Piece& piece) {
         fix(piece.id);
         for (auto& cp : piece.boundary) fix(cp.id);
         for (auto& n : piece.notches) fix(n.id);
@@ -326,8 +326,18 @@ void ensureValidIds(PatternDocument& doc) {
             for (auto& cp : in.points) fix(cp.id);
         }
         for (auto& tx : piece.texts) fix(tx.id);
-    }
+        for (auto& d : piece.darts) fix(d.id);
+        for (auto& pl : piece.pleats) fix(pl.id);
+        for (auto& tr : piece.trackLines) fix(tr.id);
+    };
+    for (auto& piece : doc.pieces) fixPiece(piece);
+    for (auto& piece : doc.libraryPieces) fixPiece(piece);
     for (auto& g : doc.guidelines) fix(g.id);
+    for (auto& c : doc.equalConstraints) fix(c.id);
+    for (auto& c : doc.pointConnections) fix(c.id);
+    for (auto& bm : doc.savedPlacements) fix(bm.id);
+    for (auto& cg : doc.compareGroups) fix(cg.id);
+    for (auto& pm : doc.pomItems) fix(pm.id);
     doc.nextId = maxId;
 }
 
