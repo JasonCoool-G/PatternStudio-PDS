@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pds_ui/ui_export.hpp"
+#include "pds_ui/line_style_dialog.hpp"
 #include "pds_geo/pattern_model.hpp"
 #include "pds_history/history_manager.hpp"
 #include "pds_tools/tool_manager.hpp"
@@ -41,11 +42,15 @@ public:
 
     void setShowCursorToolHint(bool on);
     bool showCursorToolHint() const { return showCursorToolHint_; }
+
+    void setLineStyleConfig(const CadLineStyleConfig& cfg);
+    const CadLineStyleConfig& lineStyleConfig() const { return lineStyleConfig_; }
     void setSyntheticCursorPos(const QPointF& screenPos);
     void clearSyntheticCursorPos();
 
     void invalidateCache();
-    void fitAll(double marginPx = 42.0);
+    void fitAll(double marginPx = 36.0);
+    void focusPiece(pds::geo::EntityId pieceId);
     void zoomToWorldRect(const pds::geo::BBox& worldRect, double marginPx = 28.0);
     void zoomAt(const QPointF& screenPos, double factor);
     void setNumericBarHint(const QString& label1, const QString& label2, double def1 = 0.0, double def2 = 0.0);
@@ -71,6 +76,7 @@ signals:
     void toolChangeRequested(pds::tools::ToolId id);
     void walkStateChanged();
     void moveConfirmRequested();
+    void notchConfirmRequested();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -126,6 +132,7 @@ private:
     bool showSegLengths_ = false;
     bool showOriginalDiff_ = false;
     bool showCursorToolHint_ = true;
+    CadLineStyleConfig lineStyleConfig_ = CadLineStyleConfig::autoCadFine();
     bool cursorInside_ = false;
     bool hasSyntheticCursor_ = false;
     QPointF cursorScreenPos_{0.0, 0.0};
@@ -141,6 +148,11 @@ private:
     QPointF pendingMoveScreen_;
     bool pendingMoveShift_ = false;
     bool pendingMoveCtrl_ = false;
+
+    // Middle-button click vs pan drag tracking
+    QPointF midPressScreen_;
+    bool midClickCandidate_ = false;
+    bool midDragged_ = false;
 
     // Render cache
     bool cacheDirty_ = true;

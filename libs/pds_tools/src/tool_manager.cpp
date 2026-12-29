@@ -144,7 +144,17 @@ void ToolManager::setStatus(const std::string& msg) {
 }
 
 void ToolManager::rebuildSpatialIndex() {
-    spatial_.rebuild(history_.document());
+    spatial_.rebuild(history_.document(), viewingHiddenSpace_);
+}
+
+void ToolManager::setViewingHiddenSpace(bool hidden) {
+    if (viewingHiddenSpace_ == hidden) return;
+    viewingHiddenSpace_ = hidden;
+    selection_.clear();
+    clearHoverPreview();
+    rebuildSpatialIndex();
+    setStatus(hidden ? "已切换至隐藏空间（仅显示已隐藏的裁片）。"
+                     : "已切换至显示空间。");
 }
 
 void ToolManager::clearHoverPreview() {
@@ -548,6 +558,77 @@ bool ToolManager::cancelLastPointMove() {
     if (ok) {
         rebuildSpatialIndex();
         setStatus("已取消移动控制点并恢复原位。");
+    }
+    return ok;
+}
+
+bool ToolManager::adjustLastNotchPlacement(double distFromPrevMm, bool insertPoint,
+                                           NotchType type, double depthMm, double widthMm) {
+    const PendingNotchConfirm info = pendingNotchConfirm_;
+    pendingNotchConfirm_.active = false;
+    if (!hasLastNotchStep_ || info.pieceId == kInvalidId || info.origSegIdx < 0) return false;
+    hasLastNotchStep_ = false;
+
+    if (history_.canUndo()) {
+        history_.undo();
+    }
+
+    const EntityId pid = info.pieceId;
+    const int origSeg = info.origSegIdx;
+    const double safeDepth = std::max(0.5, depthMm);
+    const double safeWidth = std::max(0.5, widthMm);
+    const double segLen = std::max(1e-4, info.segLenMm);
+    const double clampedDist = std::clamp(distFromPrevMm, 0.0, segLen);
+    const double t = info.isOnExistingPoint ? 0.0 : clampDouble(clampedDist / segLen, 0.0, 1.0);
+    const bool nearPrev = info.isOnExistingPoint || clampedDist < 0.05 || t <= 0.0005;
+    const bool nearNext = !info.isOnExistingPoint && ((segLen - clampedDist) < 0.05 || t >= 0.9995);
+    const bool shouldInsertPt = (!info.isOnExistingPoint && insertPoint && !nearPrev && !nearNext);
+
+    const char* actionKey = shouldInsertPt ? "add_notch_point_confirm" : "add_notch_confirm";
+    const char* actionSummary = shouldInsertPt ? "加点并添加剪口" : "添加对位剪口";
+
+    bool ok = history_.executeMutation(actionKey, actionSummary, {pid}, [&](PatternDocument& d) {
+        auto* p = findPiecePtr(d, pid);
+        if (!p || p->boundary.size() < 2) return false;
+        const int n = static_cast<int>(p->boundary.size());
+        const int seg = ((origSeg % n) + n) % n;
+        const int nextIdx = (seg + 1) % n;
+        if (shouldInsertPt) {
+            const bool isCurveSeg = p->boundary[seg].isCurve || p->boundary[nextIdx].isCurve;
+            if (addPointOnSegment(*p, seg, t, isCurveSeg, d.nextId) == kInvalidId) return false;
+            return addNotch(*p, seg + 1, 0.0, type, safeDepth, safeWidth, d.nextId) != kInvalidId;
+        }
+        if (nearNext) {
+            return addNotch(*p, nextIdx, 0.0, type, safeDepth, safeWidth, d.nextId) != kInvalidId;
+        }
+        if (nearPrev) {
+            return addNotch(*p, seg, 0.0, type, safeDepth, safeWidth, d.nextId) != kInvalidId;
+        }
+        return addNotch(*p, seg, t, type, safeDepth, safeWidth, d.nextId) != kInvalidId;
+    });
+    if (ok) {
+        rebuildSpatialIndex();
+        if (shouldInsertPt) {
+            setStatus("已生成轮廓点并添加剪口（距上个点 " + formatMm(clampedDist) +
+                      " mm，距下个点 " + formatMm(std::max(0.0, segLen - clampedDist)) + " mm）。");
+        } else if (info.isOnExistingPoint) {
+            setStatus("已在控制点处添加剪口。");
+        } else {
+            setStatus("已在轮廓边上添加剪口（距上个点 " + formatMm(clampedDist) +
+                      " mm，距下个点 " + formatMm(std::max(0.0, segLen - clampedDist)) + " mm）。");
+        }
+    }
+    return ok;
+}
+
+bool ToolManager::cancelLastNotchPlacement() {
+    pendingNotchConfirm_.active = false;
+    if (!hasLastNotchStep_) return false;
+    hasLastNotchStep_ = false;
+    bool ok = history_.undo();
+    if (ok) {
+        rebuildSpatialIndex();
+        setStatus("已取消添加剪口。");
     }
     return ok;
 }
@@ -996,7 +1077,8 @@ bool ToolManager::onMousePress(Vec2 worldPos, double hitRadiusMm, bool shiftDown
         if (hit.pieceId == kInvalidId) return false;
         EntityId pid = hit.pieceId;
         const auto* pc = findPiecePtr(doc, pid);
-        if (!pc) return false;
+        if (!pc || pc->boundary.size() < 2) return false;
+        const std::string pieceName = pc->name;
         double t = 0.5;
         int seg = findNearestSegment(*pc, worldPos, &t);
         if (hit.kind == HitKind::Segment) {
@@ -1009,14 +1091,54 @@ bool ToolManager::onMousePress(Vec2 worldPos, double hitRadiusMm, bool shiftDown
             }
         }
         if (seg < 0) return false;
-        bool ok = history_.executeMutation("add_notch", "添加对位刀口", {pid}, [&](PatternDocument& d) {
-            auto* p = findPiecePtr(d, pid);
-            if (!p) return false;
-            return addNotch(*p, seg, t, defaultNotchType, defaultNotchDepthMm, defaultNotchWidthMm, d.nextId) != kInvalidId;
-        });
+        t = clampDouble(t, 0.0, 1.0);
+        const double segLenMm = std::max(1e-3, segmentArcLength(*pc, seg));
+        const double distPrev = t * segLenMm;
+        const double distNext = (1.0 - t) * segLenMm;
+        const bool nearPrev = (distPrev < 0.05 || t <= 0.0005);
+        const bool nearNext = (distNext < 0.05 || t >= 0.9995);
+        const bool insertPt = (defaultNotchInsertPoint && !nearPrev && !nearNext);
+
+        bool ok = history_.executeMutation(
+            "add_notch",
+            insertPt ? "加点并添加剪口" : "添加对位剪口",
+            {pid},
+            [&](PatternDocument& d) {
+                auto* p = findPiecePtr(d, pid);
+                if (!p || p->boundary.size() < 2) return false;
+                const int n = static_cast<int>(p->boundary.size());
+                const int nextIdx = (seg + 1) % n;
+                if (insertPt) {
+                    const bool isCurveSeg = p->boundary[seg].isCurve || p->boundary[nextIdx].isCurve;
+                    if (addPointOnSegment(*p, seg, t, isCurveSeg, d.nextId) == kInvalidId) return false;
+                    return addNotch(*p, seg + 1, 0.0, defaultNotchType, defaultNotchDepthMm, defaultNotchWidthMm, d.nextId) != kInvalidId;
+                }
+                if (nearNext) {
+                    return addNotch(*p, nextIdx, 0.0, defaultNotchType, defaultNotchDepthMm, defaultNotchWidthMm, d.nextId) != kInvalidId;
+                }
+                if (nearPrev) {
+                    return addNotch(*p, seg, 0.0, defaultNotchType, defaultNotchDepthMm, defaultNotchWidthMm, d.nextId) != kInvalidId;
+                }
+                return addNotch(*p, seg, t, defaultNotchType, defaultNotchDepthMm, defaultNotchWidthMm, d.nextId) != kInvalidId;
+            });
         if (ok) {
             rebuildSpatialIndex();
-            setStatus("已在轮廓边上添加刀口。");
+            pendingNotchConfirm_ = {};
+            pendingNotchConfirm_.active = true;
+            pendingNotchConfirm_.isOnExistingPoint = (nearPrev || nearNext);
+            pendingNotchConfirm_.pieceId = pid;
+            pendingNotchConfirm_.pieceName = pieceName;
+            pendingNotchConfirm_.origSegIdx = seg;
+            pendingNotchConfirm_.origT = t;
+            pendingNotchConfirm_.segLenMm = segLenMm;
+            pendingNotchConfirm_.distFromPrevMm = distPrev;
+            pendingNotchConfirm_.distToNextMm = distNext;
+            pendingNotchConfirm_.pointInserted = insertPt;
+            pendingNotchConfirm_.notchType = defaultNotchType;
+            pendingNotchConfirm_.depthMm = defaultNotchDepthMm;
+            pendingNotchConfirm_.widthMm = defaultNotchWidthMm;
+            hasLastNotchStep_ = true;
+            setStatus(insertPt ? "已在轮廓边生成点并添加剪口，请确认位置与类型。" : "已在轮廓边上添加剪口。");
         }
         return ok;
     }
@@ -1025,15 +1147,35 @@ bool ToolManager::onMousePress(Vec2 worldPos, double hitRadiusMm, bool shiftDown
         auto hit = spatial_.hitTest(doc, worldPos, r, FilterPoint | FilterCurvePoint | FilterCornerPoint);
         if (hit.kind != HitKind::Point) return false;
         EntityId pid = hit.pieceId;
-        int seg = hit.index;
-        bool ok = history_.executeMutation("add_notch_on_point", "点上加刀口", {pid}, [&](PatternDocument& d) {
+        const auto* pc = findPiecePtr(doc, pid);
+        if (!pc || pc->boundary.size() < 2) return false;
+        const std::string pieceName = pc->name;
+        const int seg = ((hit.index % static_cast<int>(pc->boundary.size())) + static_cast<int>(pc->boundary.size())) %
+                        static_cast<int>(pc->boundary.size());
+        const double segLenMm = std::max(1e-3, segmentArcLength(*pc, seg));
+        bool ok = history_.executeMutation("add_notch_on_point", "点上加剪口", {pid}, [&](PatternDocument& d) {
             auto* p = findPiecePtr(d, pid);
             if (!p) return false;
             return addNotch(*p, seg, 0.0, defaultNotchType, defaultNotchDepthMm, defaultNotchWidthMm, d.nextId) != kInvalidId;
         });
         if (ok) {
             rebuildSpatialIndex();
-            setStatus("已在控制点处精准添加刀口。");
+            pendingNotchConfirm_ = {};
+            pendingNotchConfirm_.active = true;
+            pendingNotchConfirm_.isOnExistingPoint = true;
+            pendingNotchConfirm_.pieceId = pid;
+            pendingNotchConfirm_.pieceName = pieceName;
+            pendingNotchConfirm_.origSegIdx = seg;
+            pendingNotchConfirm_.origT = 0.0;
+            pendingNotchConfirm_.segLenMm = segLenMm;
+            pendingNotchConfirm_.distFromPrevMm = 0.0;
+            pendingNotchConfirm_.distToNextMm = segLenMm;
+            pendingNotchConfirm_.pointInserted = false;
+            pendingNotchConfirm_.notchType = defaultNotchType;
+            pendingNotchConfirm_.depthMm = defaultNotchDepthMm;
+            pendingNotchConfirm_.widthMm = defaultNotchWidthMm;
+            hasLastNotchStep_ = true;
+            setStatus("已在控制点处添加剪口，请确认类型与尺寸。");
         }
         return ok;
     }

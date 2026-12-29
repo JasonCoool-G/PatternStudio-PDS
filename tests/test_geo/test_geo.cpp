@@ -316,6 +316,75 @@ int main() {
     CHECK(!polygonsOverlap(sq1, sq2), "Touching squares should not overlap");
     CHECK(polygonsOverlap(sq1, sq3), "Overlapping squares must overlap");
 
+    // 10. All 6 notch types polyline geometry (I/V/T/BOX/U/L)
+    {
+        uint64_t nid = 5000;
+        Piece np = makeRectanglePiece(nid, "NotchTest", 200.0, 120.0, "主布", 10.0);
+        const NotchType allTypes[] = {
+            NotchType::Slit,
+            NotchType::VNotch,
+            NotchType::TNotch,
+            NotchType::Castle,
+            NotchType::UNotch,
+            NotchType::LNotch
+        };
+        for (NotchType nt : allTypes) {
+            Notch n{nid++, 0, 0.5, nt, 5.0, 4.0, 0.0};
+            auto polys = notchLocalPolylines(np, n, false);
+            CHECK(!polys.empty() && polys[0].size() >= 2, "notchLocalPolylines valid for all 6 types");
+            if (nt == NotchType::TNotch) CHECK(polys.size() == 2, "TNotch has 2 strokes");
+            if (nt == NotchType::Castle) CHECK(polys[0].size() == 4, "Castle/BOX notch has 4 vertices");
+            if (nt == NotchType::UNotch) CHECK(polys[0].size() >= 10, "UNotch has smooth arc");
+            if (nt == NotchType::LNotch) CHECK(polys[0].size() == 3, "LNotch has 3 vertices");
+        }
+    }
+
+    // 11. Non-curve corner natural Bezier (no spurious S-bend inflection) & 0mm curved seam
+    {
+        uint64_t cid = 6000;
+        Piece yoke;
+        yoke.id = cid++;
+        yoke.name = "YokeCurveCheck";
+        yoke.boundary = {
+            {cid++, {0, 0}, false, false, 10.0, CornerType::Miter},
+            {cid++, {230, 0}, false, false, 10.0, CornerType::Miter},
+            {cid++, {240, 95}, true, false, 10.0, CornerType::Miter},
+            {cid++, {210, 130}, false, false, 10.0, CornerType::Miter},
+            {cid++, {88, 165}, false, false, 10.0, CornerType::Miter},
+            {cid++, {36, 135}, true, false, 10.0, CornerType::Miter},
+            {cid++, {0, 125}, false, false, 10.0, CornerType::Miter}
+        };
+        Vec2 c1, c2;
+        computeSegmentBezier(yoke.boundary, 2, true, c1, c2);
+        // Sample curvature sign along curve->corner seg 2->3: must be strictly monotonic (0 sign flips)
+        const Vec2 p0 = yoke.boundary[2].pos;
+        const Vec2 p3 = yoke.boundary[3].pos;
+        int prevSign = 0, flips = 0;
+        for (int k = 1; k < 20; ++k) {
+            const double t = k / 20.0;
+            const double om = 1.0 - t;
+            const Vec2 d1 = (c1 - p0) * (3.0 * om * om) + (c2 - c1) * (6.0 * om * t) + (p3 - c2) * (3.0 * t * t);
+            const Vec2 d2 = (c2 - c1 * 2.0 + p0) * (6.0 * om) + (p3 - c2 * 2.0 + c1) * (6.0 * t);
+            const double cr = d1.cross(d2);
+            if (std::fabs(cr) > 1e-3) {
+                const int s = cr > 0 ? 1 : -1;
+                if (prevSign != 0 && s != prevSign) ++flips;
+                prevSign = s;
+            }
+        }
+        CHECK(flips == 0, "Curve-to-corner Bezier must have zero spurious inflection flips");
+
+        // Curved seam with 10mm allowance must be densely sampled
+        rebuildSeamOutline(yoke);
+        CHECK(yoke.cachedSeamOutline.size() > yoke.boundary.size() * 2, "Curved seam outline must be smooth & dense");
+
+        // 0mm curved piece (like 领座衬) must return tessellated curve, NOT raw chord polygon
+        Piece zeroSeam = yoke;
+        for (auto& cp : zeroSeam.boundary) cp.seamAllowance = 0.0;
+        auto zeroOutline = computeSeamOutline(zeroSeam);
+        CHECK(zeroOutline.size() > zeroSeam.boundary.size(), "0mm seam curved outline must stay tessellated");
+    }
+
     if (g_failures == 0) {
         std::cout << "[PASS] All pds_geo tests passed!\n";
         return 0;

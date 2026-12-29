@@ -7,7 +7,11 @@
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QDir>
+#include <QEvent>
+#include <QFileInfo>
+#include <QFileOpenEvent>
 #include <QMessageBox>
+#include <QObject>
 #include <exception>
 #include <cstdio>
 
@@ -27,6 +31,34 @@ void ensureConsoleIfHeadlessFlag(bool attach) {
 #endif
 }
 
+class FileOpenFilter : public QObject {
+public:
+    explicit FileOpenFilter(pds::ui::MainWindow* win, QObject* parent = nullptr)
+        : QObject(parent), win_(win) {}
+
+    QString pendingFile;
+
+protected:
+    bool eventFilter(QObject* obj, QEvent* event) override {
+        if (event && event->type() == QEvent::FileOpen) {
+            auto* foe = static_cast<QFileOpenEvent*>(event);
+            const QString path = foe->file();
+            if (!path.isEmpty()) {
+                if (win_) {
+                    win_->openProject(path);
+                } else {
+                    pendingFile = path;
+                }
+                return true;
+            }
+        }
+        return QObject::eventFilter(obj, event);
+    }
+
+private:
+    pds::ui::MainWindow* win_ = nullptr;
+};
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -36,12 +68,13 @@ int main(int argc, char* argv[]) {
 
         QApplication app(argc, argv);
         pds::ui::FluentTheme::applyToApplication(&app, true); // AutoCAD eye-care dark default!
-        app.setApplicationName("PatternStudio PDS");
+        app.setApplicationName("PatternStudio");
         app.setOrganizationName("PatternStudio");
 
         QCommandLineParser parser;
-        parser.setApplicationDescription("PatternStudio PDS — Modern 2D Apparel CAD");
+        parser.setApplicationDescription("PatternStudio — Modern 2D Apparel CAD");
         parser.addHelpOption();
+        parser.addPositionalArgument("file", "Optional .pds / .pdsx / .dxf file to open.");
 
         QCommandLineOption smokeOpt("smoke-test", "Run automated smoke test and exit.");
         QCommandLineOption sampleOpt("load-sample", "Load built-in sample index (0|1|2).", "index");
@@ -86,11 +119,22 @@ int main(int argc, char* argv[]) {
         ensureConsoleIfHeadlessFlag(isSmoke || isShot || isNestShot || isF5Shot || isWalkShot || isZoomSeam || isCtrlW || isToolbox || isBizDiff || isCatia || isIntF5 || isR7Drawer);
 
         pds::ui::MainWindow win;
-        int sampleIdx = 1;
-        if (parser.isSet(sampleOpt)) {
-            sampleIdx = qBound(0, parser.value(sampleOpt).toInt(), 2);
+        FileOpenFilter fileOpenFilter(&win, &app);
+        app.installEventFilter(&fileOpenFilter);
+
+        const QStringList positional = parser.positionalArguments();
+        const bool hasPositionalFile = !positional.isEmpty() && QFileInfo::exists(positional.first());
+        if (hasPositionalFile && !isSmoke && !isShot && !isNestShot && !isF5Shot &&
+            !isWalkShot && !isZoomSeam && !isCtrlW && !isToolbox && !isBizDiff &&
+            !isCatia && !isIntF5 && !isR7Drawer) {
+            win.openProject(positional.first());
+        } else {
+            int sampleIdx = 1;
+            if (parser.isSet(sampleOpt)) {
+                sampleIdx = qBound(0, parser.value(sampleOpt).toInt(), 2);
+            }
+            win.loadSamplePattern(sampleIdx);
         }
-        win.loadSamplePattern(sampleIdx);
 
         if (isSmoke) {
             const auto& doc = win.history().document();

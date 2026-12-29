@@ -1131,6 +1131,100 @@ static void testHelpRegistryAndDialogs() {
     CHECK(tour.stepCount() == 5);
 }
 
+void testAddNotchPointFirstAndConfirmDialog() {
+    HistoryManager hist;
+    hist.reset(makeTwoPieceDoc());
+    ToolManager tm(hist);
+    const EntityId pid = hist.document().pieces[0].id;
+    const size_t origVerts = hist.document().pieces[0].boundary.size();
+    const size_t origNotches = hist.document().pieces[0].notches.size();
+    const size_t origHistSteps = hist.entries().size();
+
+    const Vec2 pA = hist.document().pieces[0].transform.apply(hist.document().pieces[0].boundary[0].pos);
+    const Vec2 pB = hist.document().pieces[0].transform.apply(hist.document().pieces[0].boundary[1].pos);
+    const Vec2 mid = (pA + pB) * 0.5;
+    const double segLen = (pB - pA).length();
+
+    // 1. Click edge with AddNotch: inserts vertex first AND attaches notch on it
+    tm.setActiveTool(ToolId::AddNotch);
+    CHECK(tm.onMousePress(mid, 12.0, false, false));
+    CHECK(hist.document().pieces[0].boundary.size() == origVerts + 1);
+    CHECK(hist.document().pieces[0].notches.size() == origNotches + 1);
+    CHECK_NEAR(hist.document().pieces[0].notches.back().t, 0.0, 1e-6);
+    CHECK(tm.pendingNotchConfirm().active);
+    CHECK(!tm.pendingNotchConfirm().isOnExistingPoint);
+    CHECK_NEAR(tm.pendingNotchConfirm().segLenMm, segLen, 0.05);
+    CHECK_NEAR(tm.pendingNotchConfirm().distFromPrevMm, segLen * 0.5, 0.5);
+    CHECK_NEAR(tm.pendingNotchConfirm().distToNextMm, segLen * 0.5, 0.5);
+
+    // 2. Adjust to 30mm from previous point with UNotch (W=4.5, D=6.0) keeping 1 history step
+    CHECK(tm.adjustLastNotchPlacement(30.0, true, NotchType::UNotch, 6.0, 4.5));
+    CHECK(!tm.pendingNotchConfirm().active);
+    CHECK(hist.entries().size() == origHistSteps + 1);
+    CHECK(hist.document().pieces[0].boundary.size() == origVerts + 1);
+    CHECK(hist.document().pieces[0].notches.size() == origNotches + 1);
+    const auto& nPlaced = hist.document().pieces[0].notches.back();
+    CHECK(nPlaced.type == NotchType::UNotch);
+    CHECK_NEAR(nPlaced.depthMm, 6.0, 1e-4);
+    CHECK_NEAR(nPlaced.widthMm, 4.5, 1e-4);
+    CHECK_NEAR(nPlaced.t, 0.0, 1e-6);
+    const Vec2 insertedPos = hist.document().pieces[0].transform.apply(
+        hist.document().pieces[0].boundary[nPlaced.segmentIndex].pos);
+    CHECK_NEAR((insertedPos - pA).length(), 30.0, 0.1);
+
+    // 3. Cancel restores exact original vertices & notches
+    CHECK(tm.onMousePress(mid, 12.0, false, false));
+    CHECK(tm.pendingNotchConfirm().active);
+    CHECK(tm.cancelLastNotchPlacement());
+    CHECK(!tm.pendingNotchConfirm().active);
+    CHECK(hist.document().pieces[0].boundary.size() == origVerts + 1);
+    CHECK(hist.document().pieces[0].notches.size() == origNotches + 1);
+
+    // 4. All 6 notch types exist cleanly and match expected enum ints
+    CHECK(static_cast<int>(NotchType::Slit) == 0);
+    CHECK(static_cast<int>(NotchType::VNotch) == 1);
+    CHECK(static_cast<int>(NotchType::TNotch) == 2);
+    CHECK(static_cast<int>(NotchType::Castle) == 3);
+    CHECK(static_cast<int>(NotchType::UNotch) == 4);
+    CHECK(static_cast<int>(NotchType::LNotch) == 5);
+    (void)pid;
+}
+
+void testHiddenSpaceSwitching() {
+    HistoryManager hist;
+    hist.reset(makeTwoPieceDoc());
+    ToolManager tm(hist);
+    const EntityId pidA = hist.document().pieces[0].id;
+    const EntityId pidB = hist.document().pieces[1].id;
+    const Vec2 ctrA = pieceWorldBBox(hist.document().pieces[0]).center();
+    const Vec2 ctrB = pieceWorldBBox(hist.document().pieces[1]).center();
+
+    // Hide piece A
+    CHECK(hist.executeMutation("hide_a", "隐藏片A", {pidA}, [pidA](PatternDocument& d) {
+        auto* p = d.findPiece(pidA);
+        if (!p) return false;
+        p->visible = false;
+        return true;
+    }));
+    tm.rebuildSpatialIndex();
+
+    // In Visible Space: piece A is NOT hit, piece B IS hit
+    CHECK(!tm.viewingHiddenSpace());
+    CHECK(tm.spatialIndex().hitTest(hist.document(), ctrA, 10.0, FilterPiece).pieceId == kInvalidId);
+    CHECK(tm.spatialIndex().hitTest(hist.document(), ctrB, 10.0, FilterPiece).pieceId == pidB);
+
+    // Switch to Hidden Space: piece A IS hit, piece B is NOT hit
+    tm.setViewingHiddenSpace(true);
+    CHECK(tm.viewingHiddenSpace());
+    CHECK(tm.spatialIndex().hitTest(hist.document(), ctrA, 10.0, FilterPiece).pieceId == pidA);
+    CHECK(tm.spatialIndex().hitTest(hist.document(), ctrB, 10.0, FilterPiece).pieceId == kInvalidId);
+
+    // Switch back to Visible Space
+    tm.setViewingHiddenSpace(false);
+    CHECK(!tm.viewingHiddenSpace());
+    CHECK(tm.spatialIndex().hitTest(hist.document(), ctrB, 10.0, FilterPiece).pieceId == pidB);
+}
+
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
@@ -1142,6 +1236,8 @@ int main(int argc, char** argv) {
     testRound5Complete12CategoryTools();
     testRound6GranularFiltersInternalSeamAndColors();
     testHelpRegistryAndDialogs();
+    testAddNotchPointFirstAndConfirmDialog();
+    testHiddenSpaceSwitching();
 
     std::printf("test_tools: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

@@ -1,5 +1,6 @@
 #include "pds_ui/walk_options_dialog.hpp"
 #include "pds_ui/fluent_theme.hpp"
+#include "pds_ui/notch_dialog.hpp"
 #include "pds_guide/rich_tooltip.hpp"
 
 #include <QCheckBox>
@@ -112,10 +113,7 @@ void WalkOptionsDialog::buildUi() {
     nvl->addWidget(supportChk_);
 
     notchTypeCombo_ = new QComboBox(notchBox);
-    notchTypeCombo_->addItem(QStringLiteral("V 型"), static_cast<int>(NotchType::VNotch));
-    notchTypeCombo_->addItem(QStringLiteral("I 切口"), static_cast<int>(NotchType::Slit));
-    notchTypeCombo_->addItem(QStringLiteral("T 型"), static_cast<int>(NotchType::TNotch));
-    notchTypeCombo_->addItem(QStringLiteral("城墙口"), static_cast<int>(NotchType::Castle));
+    populateNotchTypeCombo(notchTypeCombo_);
     RichTooltipManager::instance().attach(notchTypeCombo_, "walk_notch_type");
     nvl->addWidget(notchTypeCombo_);
 

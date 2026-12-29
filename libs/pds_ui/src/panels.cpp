@@ -1,5 +1,6 @@
 #include "pds_ui/panels.hpp"
 #include "pds_ui/fluent_theme.hpp"
+#include "pds_ui/notch_dialog.hpp"
 #include "pds_ui/ui_animations.hpp"
 #include "pds_guide/rich_tooltip.hpp"
 #include "pds_geo/geo_spatial.hpp"
@@ -7,14 +8,19 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDialog>
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
@@ -296,7 +302,9 @@ PieceListPanel::PieceListPanel(pds::history::HistoryManager& history,
     cvl->setSpacing(4);
 
     tree_ = new CatiaTreeWidget(contentWrap_);
+    tree_->setContextMenuPolicy(Qt::CustomContextMenu);
     RichTooltipManager::instance().attach(tree_, "piece_tree");
+    connect(tree_, &QTreeWidget::customContextMenuRequested, this, &PieceListPanel::showTreeContextMenu);
 
     connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) {
         if (updating_ || !item) return;
@@ -590,11 +598,13 @@ void PieceListPanel::populateTree() {
         for (const auto* pc : pcs) {
             auto* pcItem = new QTreeWidgetItem(fabItem);
             const QString modeTag = pc->isCutLinePrimary ? QStringLiteral("裁剪线") : QStringLiteral("SEW");
-            pcItem->setText(0, QString("%1 ×%2%3 · %4")
+            const QString visTag = pc->visible ? QString() : QStringLiteral(" · 隐藏");
+            const QString lockTag = pc->locked ? QStringLiteral(" · 锁") : QString();
+            pcItem->setText(0, QString("%1 ×%2%3 · %4%5%6")
                                    .arg(QString::fromStdString(pc->name))
                                    .arg(pc->quantityPerSet)
                                    .arg(pc->isPairMirrored ? QStringLiteral(" L/R") : QString())
-                                   .arg(modeTag));
+                                   .arg(modeTag, visTag, lockTag));
             pcItem->setFlags(pcItem->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
             pcItem->setCheckState(0, pc->visible ? Qt::Checked : Qt::Unchecked);
             pcItem->setData(0, Qt::UserRole, 2);
@@ -668,6 +678,334 @@ void PieceListPanel::syncSelectionFromTools() {
     loadSelectedPieceProps();
 }
 
+void PieceListPanel::showTreeContextMenu(const QPoint& pos) {
+    QTreeWidgetItem* item = tree_->itemAt(pos);
+    QMenu menu(this);
+    const QPoint globalPos = tree_->viewport()->mapToGlobal(pos);
+
+    if (!item || item->data(0, Qt::UserRole).toInt() == 0) {
+        auto* renameStyle = menu.addAction(QStringLiteral("重命名款式..."));
+        menu.addSeparator();
+        auto* showAll = menu.addAction(QStringLiteral("全部移回显示空间"));
+        auto* hideAll = menu.addAction(QStringLiteral("全部移入隐藏空间"));
+        QAction* chosen = menu.exec(globalPos);
+        if (chosen == renameStyle) renameStylePrompt();
+        else if (chosen == showAll) setAllPiecesVisibility(true);
+        else if (chosen == hideAll) setAllPiecesVisibility(false);
+        return;
+    }
+
+    const int kind = item->data(0, Qt::UserRole).toInt();
+    if (kind == 1) {
+        const std::string fab = item->data(0, Qt::UserRole + 3).toString().toStdString();
+        auto* colAct = menu.addAction(QStringLiteral("自定义面料颜色..."));
+        colAct->setEnabled(!FabricColorPalette::isUnassigned(fab));
+        menu.addSeparator();
+        auto* showFab = menu.addAction(QStringLiteral("显示该面料全部裁片"));
+        auto* hideFab = menu.addAction(QStringLiteral("隐藏该面料全部裁片"));
+        QAction* chosen = menu.exec(globalPos);
+        if (chosen == colAct) emit fabricColorChangeRequested(fab);
+        else if (chosen == showFab) setFabricVisibility(fab, true);
+        else if (chosen == hideFab) setFabricVisibility(fab, false);
+        return;
+    }
+
+    if (kind == 2) {
+        const EntityId pid = item->data(0, Qt::UserRole + 1).toULongLong();
+        const auto* pc = history_.document().findPiece(pid);
+        if (!pc) return;
+        tools_.selection().clear();
+        tools_.selection().pieceIds.insert(pid);
+        emit pieceSelected(pid);
+
+        auto* editProps = menu.addAction(QStringLiteral("编辑裁片特性..."));
+        auto* renameAct = menu.addAction(QStringLiteral("重命名裁片..."));
+        auto* dupAct = menu.addAction(QStringLiteral("复制裁片"));
+        menu.addSeparator();
+        auto* visAct = menu.addAction(pc->visible
+            ? QStringLiteral("隐藏裁片（移入隐藏空间）")
+            : QStringLiteral("显示裁片（移回显示空间）"));
+        auto* isoAct = menu.addAction(QStringLiteral("仅显示此裁片"));
+        auto* lockAct = menu.addAction(pc->locked ? QStringLiteral("解锁裁片") : QStringLiteral("锁定裁片"));
+        auto* focusAct = menu.addAction(QStringLiteral("居中显示此裁片"));
+        menu.addSeparator();
+        auto* delAct = menu.addAction(QStringLiteral("从样板中删除"));
+
+        QAction* chosen = menu.exec(globalPos);
+        if (chosen == editProps) editPiecePropertiesDialog(pid);
+        else if (chosen == renameAct) renamePiecePrompt(pid);
+        else if (chosen == dupAct) duplicatePieceById(pid);
+        else if (chosen == visAct) setPieceVisibility(pid, !pc->visible);
+        else if (chosen == isoAct) isolatePiece(pid);
+        else if (chosen == lockAct) setPieceLocked(pid, !pc->locked);
+        else if (chosen == focusAct) emit focusPieceRequested(pid);
+        else if (chosen == delAct) deletePieceById(pid);
+    }
+}
+
+void PieceListPanel::editPiecePropertiesDialog(EntityId pieceId) {
+    const auto* pc = history_.document().findPiece(pieceId);
+    if (!pc) return;
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("裁片特性 — %1").arg(QString::fromStdString(pc->name)));
+    dlg.setWindowIcon(FluentTheme::makeSvgIcon("layers", "#3AA0FF", 18));
+    dlg.setFixedWidth(360);
+
+    auto* root = new QVBoxLayout(&dlg);
+    root->setContentsMargins(14, 12, 14, 12);
+    root->setSpacing(10);
+
+    auto* form = new QFormLayout();
+    form->setSpacing(7);
+
+    auto* nameEdit = new QLineEdit(QString::fromStdString(pc->name), &dlg);
+    RichTooltipManager::instance().attach(nameEdit, "piece_props_dialog");
+    form->addRow(QStringLiteral("裁片名称:"), nameEdit);
+
+    auto* codeEdit = new QLineEdit(QString::fromStdString(pc->code), &dlg);
+    RichTooltipManager::instance().attach(codeEdit, "piece_props_dialog");
+    form->addRow(QStringLiteral("裁片编码:"), codeEdit);
+
+    auto* fabCombo = new QComboBox(&dlg);
+    fabCombo->setEditable(true);
+    fabCombo->addItems({QStringLiteral("主布"), QStringLiteral("里布"), QStringLiteral("粘合衬"), QStringLiteral("配料"), QStringLiteral("未分配")});
+    fabCombo->setCurrentText(FabricColorPalette::isUnassigned(pc->fabricType) ? QStringLiteral("未分配") : QString::fromStdString(pc->fabricType));
+    RichTooltipManager::instance().attach(fabCombo, "piece_edit_fabric");
+    form->addRow(QStringLiteral("面料分类:"), fabCombo);
+
+    auto* qtySpin = new QSpinBox(&dlg);
+    qtySpin->setRange(1, 100);
+    qtySpin->setValue(pc->quantityPerSet);
+    RichTooltipManager::instance().attach(qtySpin, "piece_edit_qty");
+    form->addRow(QStringLiteral("每套数量:"), qtySpin);
+
+    auto* grainCombo = new QComboBox(&dlg);
+    grainCombo->addItem(QStringLiteral("单向顺毛 (0°)"), static_cast<int>(GrainConstraint::Lock0));
+    grainCombo->addItem(QStringLiteral("双向可倒 (0°/180°)"), static_cast<int>(GrainConstraint::Allow0And180));
+    grainCombo->addItem(QStringLiteral("任意90°旋转"), static_cast<int>(GrainConstraint::Allow90));
+    const int gIdx = grainCombo->findData(static_cast<int>(pc->grainline.constraint));
+    if (gIdx >= 0) grainCombo->setCurrentIndex(gIdx);
+    RichTooltipManager::instance().attach(grainCombo, "piece_edit_grain");
+    form->addRow(QStringLiteral("布纹约束:"), grainCombo);
+
+    root->addLayout(form);
+
+    auto* pairChk = new QCheckBox(QStringLiteral("左右成对镜像 (L/R)"), &dlg);
+    pairChk->setChecked(pc->isPairMirrored);
+    RichTooltipManager::instance().attach(pairChk, "piece_edit_pair");
+    root->addWidget(pairChk);
+
+    auto* seamChk = new QCheckBox(QStringLiteral("显示缝份"), &dlg);
+    seamChk->setChecked(pc->seamVisible);
+    RichTooltipManager::instance().attach(seamChk, "piece_props_dialog");
+    root->addWidget(seamChk);
+
+    auto* visChk = new QCheckBox(QStringLiteral("在显示空间中可见（取消勾选移入隐藏空间）"), &dlg);
+    visChk->setChecked(pc->visible);
+    RichTooltipManager::instance().attach(visChk, "piece_edit_visible");
+    root->addWidget(visChk);
+
+    auto* lockChk = new QCheckBox(QStringLiteral("锁定裁片（防止误编辑）"), &dlg);
+    lockChk->setChecked(pc->locked);
+    RichTooltipManager::instance().attach(lockChk, "piece_edit_locked");
+    root->addWidget(lockChk);
+
+    auto* btns = new QHBoxLayout();
+    btns->addStretch(1);
+    auto* okBtn = new QPushButton(QStringLiteral("确定"), &dlg);
+    okBtn->setProperty("primary", true);
+    okBtn->setDefault(true);
+    auto* cancelBtn = new QPushButton(QStringLiteral("取消"), &dlg);
+    RichTooltipManager::instance().attach(okBtn, "numeric_apply");
+    RichTooltipManager::instance().attach(cancelBtn, "piece_props_dialog");
+    btns->addWidget(okBtn);
+    btns->addWidget(cancelBtn);
+    root->addLayout(btns);
+
+    connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+
+    if (dlg.exec() != QDialog::Accepted) return;
+    const QString newName = nameEdit->text().trimmed();
+    if (newName.isEmpty()) return;
+    const std::string nameStr = newName.toStdString();
+    const std::string codeStr = codeEdit->text().trimmed().toStdString();
+    QString fabText = fabCombo->currentText().trimmed();
+    if (fabText == QStringLiteral("未分配")) fabText.clear();
+    const std::string fabStr = fabText.toStdString();
+    const int qty = qtySpin->value();
+    const auto grain = static_cast<GrainConstraint>(grainCombo->currentData().toInt());
+    const bool pair = pairChk->isChecked();
+    const bool seamVis = seamChk->isChecked();
+    const bool vis = visChk->isChecked();
+    const bool locked = lockChk->isChecked();
+
+    if (history_.executeMutation("piece_props_edit", "修改裁片特性", {pieceId},
+                                 [=](pds::geo::PatternDocument& d) {
+                                     auto* p = d.findPiece(pieceId);
+                                     if (!p) return false;
+                                     p->name = nameStr;
+                                     p->code = codeStr;
+                                     p->fabricType = fabStr;
+                                     p->quantityPerSet = qty;
+                                     p->grainline.constraint = grain;
+                                     p->isPairMirrored = pair;
+                                     p->seamVisible = seamVis;
+                                     p->visible = vis;
+                                     p->locked = locked;
+                                     return true;
+                                 })) {
+        tools_.rebuildSpatialIndex();
+        emit documentModified();
+    }
+}
+
+void PieceListPanel::renamePiecePrompt(EntityId pieceId) {
+    const auto* pc = history_.document().findPiece(pieceId);
+    if (!pc) return;
+    bool ok = false;
+    const QString next = QInputDialog::getText(
+        this, QStringLiteral("重命名裁片"), QStringLiteral("请输入新的裁片名称:"),
+        QLineEdit::Normal, QString::fromStdString(pc->name), &ok).trimmed();
+    if (!ok || next.isEmpty() || next.toStdString() == pc->name) return;
+    if (history_.executeMutation("piece_rename", "重命名裁片", {pieceId},
+                                 [pieceId, n = next.toStdString()](pds::geo::PatternDocument& d) {
+                                     auto* p = d.findPiece(pieceId);
+                                     if (!p) return false;
+                                     p->name = n;
+                                     return true;
+                                 })) {
+        emit documentModified();
+    }
+}
+
+void PieceListPanel::duplicatePieceById(EntityId pieceId) {
+    tools_.selection().clear();
+    tools_.selection().pieceIds.insert(pieceId);
+    if (tools_.duplicateSelectedPiece()) {
+        emit documentModified();
+    }
+}
+
+void PieceListPanel::deletePieceById(EntityId pieceId) {
+    const auto* pc = history_.document().findPiece(pieceId);
+    if (!pc) return;
+    const auto btn = QMessageBox::question(
+        this, QStringLiteral("从样板中删除裁片"),
+        QStringLiteral("确定要从当前样板中删除裁片「%1」吗？\n（删除后可通过 Ctrl+Z 撤销恢复）")
+            .arg(QString::fromStdString(pc->name)));
+    if (btn != QMessageBox::Yes) return;
+    if (history_.executeMutation("piece_delete", "删除裁片", {pieceId},
+                                 [pieceId](pds::geo::PatternDocument& d) {
+                                     auto it = std::remove_if(d.pieces.begin(), d.pieces.end(),
+                                         [pieceId](const pds::geo::Piece& p) { return p.id == pieceId; });
+                                     if (it == d.pieces.end()) return false;
+                                     d.pieces.erase(it, d.pieces.end());
+                                     return true;
+                                 })) {
+        tools_.selection().pieceIds.erase(pieceId);
+        tools_.rebuildSpatialIndex();
+        emit documentModified();
+    }
+}
+
+void PieceListPanel::setPieceVisibility(EntityId pieceId, bool visible) {
+    if (history_.executeMutation("piece_vis", visible ? "移回显示空间" : "移入隐藏空间", {pieceId},
+                                 [pieceId, visible](pds::geo::PatternDocument& d) {
+                                     auto* p = d.findPiece(pieceId);
+                                     if (!p || p->visible == visible) return false;
+                                     p->visible = visible;
+                                     return true;
+                                 })) {
+        tools_.rebuildSpatialIndex();
+        emit documentModified();
+    }
+}
+
+void PieceListPanel::setPieceLocked(EntityId pieceId, bool locked) {
+    if (history_.executeMutation("piece_lock", locked ? "锁定裁片" : "解锁裁片", {pieceId},
+                                 [pieceId, locked](pds::geo::PatternDocument& d) {
+                                     auto* p = d.findPiece(pieceId);
+                                     if (!p || p->locked == locked) return false;
+                                     p->locked = locked;
+                                     return true;
+                                 })) {
+        emit documentModified();
+    }
+}
+
+void PieceListPanel::isolatePiece(EntityId pieceId) {
+    if (history_.executeMutation("piece_isolate", "仅显示此裁片", {pieceId},
+                                 [pieceId](pds::geo::PatternDocument& d) {
+                                     bool changed = false;
+                                     for (auto& p : d.pieces) {
+                                         const bool target = (p.id == pieceId);
+                                         if (p.visible != target) {
+                                             p.visible = target;
+                                             changed = true;
+                                         }
+                                     }
+                                     return changed;
+                                 })) {
+        tools_.rebuildSpatialIndex();
+        emit documentModified();
+    }
+}
+
+void PieceListPanel::setFabricVisibility(const std::string& fabricType, bool visible) {
+    if (history_.executeMutation("fabric_vis", visible ? "显示整组面料裁片" : "隐藏整组面料裁片", {},
+                                 [fabricType, visible](pds::geo::PatternDocument& d) {
+                                     bool changed = false;
+                                     const bool wantUnassigned = FabricColorPalette::isUnassigned(fabricType);
+                                     for (auto& p : d.pieces) {
+                                         const bool match = wantUnassigned
+                                             ? FabricColorPalette::isUnassigned(p.fabricType)
+                                             : (p.fabricType == fabricType);
+                                         if (match && p.visible != visible) {
+                                             p.visible = visible;
+                                             changed = true;
+                                         }
+                                     }
+                                     return changed;
+                                 })) {
+        tools_.rebuildSpatialIndex();
+        emit documentModified();
+    }
+}
+
+void PieceListPanel::setAllPiecesVisibility(bool visible) {
+    if (history_.executeMutation("all_vis", visible ? "全部移回显示空间" : "全部移入隐藏空间", {},
+                                 [visible](pds::geo::PatternDocument& d) {
+                                     bool changed = false;
+                                     for (auto& p : d.pieces) {
+                                         if (p.visible != visible) {
+                                             p.visible = visible;
+                                             changed = true;
+                                         }
+                                     }
+                                     return changed;
+                                 })) {
+        tools_.rebuildSpatialIndex();
+        emit documentModified();
+    }
+}
+
+void PieceListPanel::renameStylePrompt() {
+    bool ok = false;
+    const QString next = QInputDialog::getText(
+        this, QStringLiteral("重命名款式"), QStringLiteral("请输入新的款式名称:"),
+        QLineEdit::Normal, QString::fromStdString(history_.document().styleName), &ok).trimmed();
+    if (!ok || next.isEmpty() || next.toStdString() == history_.document().styleName) return;
+    if (history_.executeMutation("style_rename", "重命名款式", {},
+                                 [s = next.toStdString()](pds::geo::PatternDocument& d) {
+                                     d.styleName = s;
+                                     return true;
+                                 })) {
+        emit documentModified();
+    }
+}
+
 void PieceListPanel::loadSelectedPieceProps() {
     updating_ = true;
     EntityId pid = pds::geo::kInvalidId;
@@ -738,6 +1076,7 @@ InspectorHistoryPanel::InspectorHistoryPanel(pds::history::HistoryManager& histo
                                              QWidget* parent)
     : QWidget(parent), history_(history), tools_(tools) {
     setObjectName("SidePanel");
+    setAttribute(Qt::WA_StyledBackground, true);
     setMinimumWidth(0);
     setMaximumWidth(292);
 
@@ -783,27 +1122,27 @@ QWidget* InspectorHistoryPanel::buildInspectorTab() {
     form->addRow(QStringLiteral("缝份宽度:"), seamSpin_);
 
     notchTypeCombo_ = new QComboBox(paramBox);
-    notchTypeCombo_->addItem(QStringLiteral("切口 (Slit)"), static_cast<int>(NotchType::Slit));
-    notchTypeCombo_->addItem(QStringLiteral("V形 (V-Notch)"), static_cast<int>(NotchType::VNotch));
-    notchTypeCombo_->addItem(QStringLiteral("T形 (T-Notch)"), static_cast<int>(NotchType::TNotch));
-    notchTypeCombo_->addItem(QStringLiteral("方口 (Castle)"), static_cast<int>(NotchType::Castle));
-    notchTypeCombo_->setCurrentIndex(static_cast<int>(tools_.defaultNotchType));
+    populateNotchTypeCombo(notchTypeCombo_);
+    {
+        const int nIdx = notchTypeCombo_->findData(static_cast<int>(tools_.defaultNotchType));
+        if (nIdx >= 0) notchTypeCombo_->setCurrentIndex(nIdx);
+    }
     RichTooltipManager::instance().attach(notchTypeCombo_, "param_notch_type");
-    form->addRow(QStringLiteral("刀口类型:"), notchTypeCombo_);
+    form->addRow(QStringLiteral("剪口类型:"), notchTypeCombo_);
 
     notchDepthSpin_ = new QDoubleSpinBox(paramBox);
-    notchDepthSpin_->setRange(1.0, 20.0);
+    notchDepthSpin_->setRange(0.5, 30.0);
     notchDepthSpin_->setSuffix(" mm");
     notchDepthSpin_->setValue(tools_.defaultNotchDepthMm);
     RichTooltipManager::instance().attach(notchDepthSpin_, "param_notch_depth");
-    form->addRow(QStringLiteral("刀口深度:"), notchDepthSpin_);
+    form->addRow(QStringLiteral("剪口深度:"), notchDepthSpin_);
 
     notchWidthSpin_ = new QDoubleSpinBox(paramBox);
-    notchWidthSpin_->setRange(0.5, 20.0);
+    notchWidthSpin_->setRange(0.5, 30.0);
     notchWidthSpin_->setSuffix(" mm");
     notchWidthSpin_->setValue(tools_.defaultNotchWidthMm);
     RichTooltipManager::instance().attach(notchWidthSpin_, "param_notch_width");
-    form->addRow(QStringLiteral("刀口宽度:"), notchWidthSpin_);
+    form->addRow(QStringLiteral("剪口宽度:"), notchWidthSpin_);
 
     filletSpin_ = new QDoubleSpinBox(paramBox);
     filletSpin_->setRange(1.0, 200.0);
@@ -943,6 +1282,13 @@ void InspectorHistoryPanel::refresh() {
             .arg(sel.segments.size())
             .arg(sel.internals.size()));
 
+    if (notchTypeCombo_) {
+        const int nIdx = notchTypeCombo_->findData(static_cast<int>(tools_.defaultNotchType));
+        if (nIdx >= 0 && notchTypeCombo_->currentIndex() != nIdx) notchTypeCombo_->setCurrentIndex(nIdx);
+    }
+    if (notchDepthSpin_) notchDepthSpin_->setValue(tools_.defaultNotchDepthMm);
+    if (notchWidthSpin_) notchWidthSpin_->setValue(tools_.defaultNotchWidthMm);
+
     // Original diff readout
     const double maxDev = history_.maxOriginalDeviationMm();
     maxDevBadge_->setText(QStringLiteral("最大偏差 %1 mm").arg(maxDev, 0, 'f', 2));
@@ -1001,9 +1347,10 @@ void InspectorHistoryPanel::refresh() {
 FilterStatusBar::FilterStatusBar(pds::tools::ToolManager& tools, QWidget* parent)
     : QWidget(parent), tools_(tools) {
     setObjectName("FilterStatusBar");
+    setAttribute(Qt::WA_StyledBackground, true);
     auto* lay = new QHBoxLayout(this);
-    lay->setContentsMargins(6, 2, 8, 2);
-    lay->setSpacing(2);
+    lay->setContentsMargins(4, 2, 6, 2);
+    lay->setSpacing(1);
 
     auto addFilter = [&](FilterFlag flag, const QString& text, const char* helpId) {
         auto* b = new QToolButton(this);
@@ -1059,30 +1406,60 @@ FilterStatusBar::FilterStatusBar(pds::tools::ToolManager& tools, QWidget* parent
     addPreset(FilterPreset::InternalLinesOnly,  QStringLiteral("内部线"), "preset_int_lines");
     addPreset(FilterPreset::InternalClosedOnly, QStringLiteral("内部闭"), "preset_int_closed");
 
-    lay->addSpacing(8);
+    lay->addSpacing(5);
+    spaceSwapBtn_ = new QToolButton(this);
+    spaceSwapBtn_->setText(QStringLiteral("显示空间"));
+    spaceSwapBtn_->setCursor(Qt::PointingHandCursor);
+    spaceSwapBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    spaceSwapBtn_->setFixedHeight(20);
+    spaceSwapBtn_->setStyleSheet(
+        "QToolButton { background:#1E3A5F; color:#CBE6FF; border:1px solid #3AA0FF; "
+        "border-radius:4px; font-size:10px; font-weight:600; padding:0px 6px; }"
+        "QToolButton:hover { background:#274B7A; }");
+    RichTooltipManager::instance().attach(spaceSwapBtn_, "space_swap");
+    connect(spaceSwapBtn_, &QToolButton::clicked, this, &FilterStatusBar::spaceSwapRequested);
+    lay->addWidget(spaceSwapBtn_);
+
+    spaceMgrBtn_ = new QToolButton(this);
+    spaceMgrBtn_->setText(QStringLiteral("空间窗"));
+    spaceMgrBtn_->setProperty("presetBtn", true);
+    spaceMgrBtn_->setCursor(Qt::PointingHandCursor);
+    spaceMgrBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    spaceMgrBtn_->setFixedHeight(20);
+    RichTooltipManager::instance().attach(spaceMgrBtn_, "space_manager");
+    connect(spaceMgrBtn_, &QToolButton::clicked, this, &FilterStatusBar::spaceManagerRequested);
+    lay->addWidget(spaceMgrBtn_);
+
+    lay->addSpacing(4);
     hintLabel_ = new QLabel(QStringLiteral("就绪：拖拽框选，按 F1 查看新手指南"), this);
-    hintLabel_->setStyleSheet("font-size:11px;");
+    hintLabel_->setStyleSheet("font-size:10.5px;");
+    hintLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    hintLabel_->setMinimumWidth(0);
     lay->addWidget(hintLabel_, 1);
 
     selBadge_ = new QLabel(QStringLiteral("选 0"), this);
     selBadge_->setObjectName("BadgeBlue");
+    selBadge_->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
     lay->addWidget(selBadge_);
 
-    coordsLabel_ = new QLabel(QStringLiteral("X: 0.0  Y: 0.0 mm"), this);
-    coordsLabel_->setStyleSheet("font-size:11px;");
-    coordsLabel_->setFixedWidth(155);
+    coordsLabel_ = new QLabel(QStringLiteral("X:0.0 Y:0.0 mm"), this);
+    coordsLabel_->setStyleSheet("font-size:10.5px;");
+    coordsLabel_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    coordsLabel_->setFixedWidth(116);
     coordsLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     lay->addWidget(coordsLabel_);
 
     frameBadge_ = new QLabel(QStringLiteral("0.0 ms"), this);
     frameBadge_->setObjectName("BadgeGreen");
-    frameBadge_->setMinimumWidth(56);
+    frameBadge_->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
+    frameBadge_->setMinimumWidth(54);
     frameBadge_->setAlignment(Qt::AlignCenter);
     lay->addWidget(frameBadge_);
 
     seamModeBadge_ = new QToolButton(this);
     seamModeBadge_->setText(QStringLiteral("SEW"));
     seamModeBadge_->setCursor(Qt::PointingHandCursor);
+    seamModeBadge_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     seamModeBadge_->setFixedHeight(22);
     seamModeBadge_->setMinimumWidth(62);
     seamModeBadge_->setStyleSheet(
@@ -1108,6 +1485,217 @@ void FilterStatusBar::setCutLinePrimaryMode(bool cutPrimary) {
             "QToolButton { background:#0F4C81; color:#FFFFFF; border:none; border-radius:4px; "
             "font-size:11px; font-weight:700; padding:0px 8px; }"
             "QToolButton:hover { background:#0F6CBD; }");
+    }
+}
+
+void FilterStatusBar::setSpaceState(bool viewingHidden, size_t visibleCount, size_t hiddenCount) {
+    if (!spaceSwapBtn_) return;
+    if (viewingHidden) {
+        spaceSwapBtn_->setText(QStringLiteral("隐藏空间(%1)").arg(hiddenCount));
+        spaceSwapBtn_->setStyleSheet(
+            "QToolButton { background:#0F524C; color:#A7F3E6; border:1px solid #45C4B0; "
+            "border-radius:4px; font-size:10px; font-weight:700; padding:0px 6px; }"
+            "QToolButton:hover { background:#146C64; }");
+    } else {
+        spaceSwapBtn_->setText(hiddenCount > 0
+            ? QStringLiteral("显示(%1)/隐(%2)").arg(visibleCount).arg(hiddenCount)
+            : QStringLiteral("显示空间"));
+        spaceSwapBtn_->setStyleSheet(
+            "QToolButton { background:#1E3A5F; color:#CBE6FF; border:1px solid #3AA0FF; "
+            "border-radius:4px; font-size:10px; font-weight:600; padding:0px 6px; }"
+            "QToolButton:hover { background:#274B7A; }");
+    }
+}
+
+// ============================================================
+// SpaceManagerDialog (CATIA-style Visible / Hidden Space Switcher)
+// ============================================================
+SpaceManagerDialog::SpaceManagerDialog(pds::history::HistoryManager& history,
+                                       pds::tools::ToolManager& tools,
+                                       QWidget* parent)
+    : QDialog(parent), history_(history), tools_(tools) {
+    setWindowTitle(QStringLiteral("显示空间 / 隐藏空间 管理窗口"));
+    setWindowIcon(FluentTheme::makeSvgIcon("layers", "#3AA0FF", 18));
+    resize(560, 400);
+
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(14, 12, 14, 12);
+    root->setSpacing(10);
+
+    // Top space switch row
+    auto* topBar = new QHBoxLayout();
+    topBar->setSpacing(8);
+
+    viewVisBtn_ = new QPushButton(QStringLiteral("进入显示空间"), this);
+    viewVisBtn_->setCheckable(true);
+    RichTooltipManager::instance().attach(viewVisBtn_, "space_swap");
+    connect(viewVisBtn_, &QPushButton::clicked, this, [this]() {
+        emit spaceSwitchRequested(false);
+        refreshLists();
+    });
+    topBar->addWidget(viewVisBtn_, 1);
+
+    viewHidBtn_ = new QPushButton(QStringLiteral("进入隐藏空间"), this);
+    viewHidBtn_->setCheckable(true);
+    RichTooltipManager::instance().attach(viewHidBtn_, "space_swap");
+    connect(viewHidBtn_, &QPushButton::clicked, this, [this]() {
+        emit spaceSwitchRequested(true);
+        refreshLists();
+    });
+    topBar->addWidget(viewHidBtn_, 1);
+    root->addLayout(topBar);
+
+    // Dual list panes
+    auto* cols = new QHBoxLayout();
+    cols->setSpacing(8);
+
+    auto* leftCol = new QVBoxLayout();
+    visHeader_ = new QLabel(QStringLiteral("显示空间 (0 片)"), this);
+    visHeader_->setStyleSheet("font-weight:600; color:#64B5FF;");
+    leftCol->addWidget(visHeader_);
+    visList_ = new QListWidget(this);
+    visList_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    RichTooltipManager::instance().attach(visList_, "space_manager");
+    connect(visList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* it) {
+        if (!it) return;
+        emit spaceSwitchRequested(false);
+        emit focusPieceRequested(it->data(Qt::UserRole).toULongLong());
+        refreshLists();
+    });
+    leftCol->addWidget(visList_, 1);
+    cols->addLayout(leftCol, 1);
+
+    auto* midCol = new QVBoxLayout();
+    midCol->addStretch(1);
+    auto* toHidBtn = new QPushButton(QStringLiteral("隐藏 →"), this);
+    RichTooltipManager::instance().attach(toHidBtn, "space_manager");
+    connect(toHidBtn, &QPushButton::clicked, this, [this]() { moveSelected(true); });
+    midCol->addWidget(toHidBtn);
+
+    auto* toVisBtn = new QPushButton(QStringLiteral("← 显示"), this);
+    RichTooltipManager::instance().attach(toVisBtn, "space_manager");
+    connect(toVisBtn, &QPushButton::clicked, this, [this]() { moveSelected(false); });
+    midCol->addWidget(toVisBtn);
+
+    midCol->addSpacing(8);
+    auto* allVisBtn = new QPushButton(QStringLiteral("全部显示"), this);
+    RichTooltipManager::instance().attach(allVisBtn, "space_manager");
+    connect(allVisBtn, &QPushButton::clicked, this, [this]() { setAllVisibility(true); });
+    midCol->addWidget(allVisBtn);
+
+    auto* allHidBtn = new QPushButton(QStringLiteral("全部隐藏"), this);
+    RichTooltipManager::instance().attach(allHidBtn, "space_manager");
+    connect(allHidBtn, &QPushButton::clicked, this, [this]() { setAllVisibility(false); });
+    midCol->addWidget(allHidBtn);
+    midCol->addStretch(1);
+    cols->addLayout(midCol);
+
+    auto* rightCol = new QVBoxLayout();
+    hidHeader_ = new QLabel(QStringLiteral("隐藏空间 (0 片)"), this);
+    hidHeader_->setStyleSheet("font-weight:600; color:#45C4B0;");
+    rightCol->addWidget(hidHeader_);
+    hidList_ = new QListWidget(this);
+    hidList_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    RichTooltipManager::instance().attach(hidList_, "space_manager");
+    connect(hidList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* it) {
+        if (!it) return;
+        emit spaceSwitchRequested(true);
+        emit focusPieceRequested(it->data(Qt::UserRole).toULongLong());
+        refreshLists();
+    });
+    rightCol->addWidget(hidList_, 1);
+    cols->addLayout(rightCol, 1);
+
+    root->addLayout(cols, 1);
+
+    auto* tipRow = new QHBoxLayout();
+    auto* tip = new QLabel(QStringLiteral("提示：双击任意裁片可切换至对应空间并居中显示；单击鼠标滚轮可让当前空间样板居中填满工作区。"), this);
+    tip->setStyleSheet("font-size:11px; color:#9AA7B8;");
+    tipRow->addWidget(tip, 1);
+    auto* closeBtn = new QPushButton(QStringLiteral("关闭"), this);
+    RichTooltipManager::instance().attach(closeBtn, "space_manager");
+    connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
+    tipRow->addWidget(closeBtn);
+    root->addLayout(tipRow);
+
+    refreshLists();
+}
+
+void SpaceManagerDialog::refreshLists() {
+    visList_->clear();
+    hidList_->clear();
+    size_t vCount = 0, hCount = 0;
+    for (const auto& pc : history_.document().pieces) {
+        const QString fab = FabricColorPalette::isUnassigned(pc.fabricType) ? QStringLiteral("未分配") : QString::fromStdString(pc.fabricType);
+        const QString txt = QStringLiteral("%1  [%2 · ×%3]")
+            .arg(QString::fromStdString(pc.name), fab)
+            .arg(pc.quantityPerSet);
+        auto* item = new QListWidgetItem(txt);
+        item->setData(Qt::UserRole, static_cast<qulonglong>(pc.id));
+        item->setIcon(FabricColorPalette::makeSwatchIcon(FabricColorPalette::resolve(history_.document(), pc.fabricType), 12));
+        if (pc.visible) {
+            visList_->addItem(item);
+            ++vCount;
+        } else {
+            hidList_->addItem(item);
+            ++hCount;
+        }
+    }
+    visHeader_->setText(QStringLiteral("显示空间 (%1 片)").arg(vCount));
+    hidHeader_->setText(QStringLiteral("隐藏空间 (%1 片)").arg(hCount));
+    const bool inHidden = tools_.viewingHiddenSpace();
+    viewVisBtn_->setText(QStringLiteral("进入显示空间 (%1)").arg(vCount));
+    viewHidBtn_->setText(QStringLiteral("进入隐藏空间 (%1)").arg(hCount));
+    viewVisBtn_->setChecked(!inHidden);
+    viewHidBtn_->setChecked(inHidden);
+    viewVisBtn_->setProperty("primary", !inHidden);
+    viewHidBtn_->setProperty("primary", inHidden);
+    viewVisBtn_->style()->unpolish(viewVisBtn_);
+    viewVisBtn_->style()->polish(viewVisBtn_);
+    viewHidBtn_->style()->unpolish(viewHidBtn_);
+    viewHidBtn_->style()->polish(viewHidBtn_);
+}
+
+void SpaceManagerDialog::moveSelected(bool toHidden) {
+    QListWidget* src = toHidden ? visList_ : hidList_;
+    const auto items = src->selectedItems();
+    if (items.isEmpty()) return;
+    std::vector<EntityId> ids;
+    for (auto* it : items) ids.push_back(it->data(Qt::UserRole).toULongLong());
+    if (history_.executeMutation("space_move", toHidden ? "移入隐藏空间" : "移回显示空间", ids,
+                                 [ids, toHidden](pds::geo::PatternDocument& d) {
+                                     bool changed = false;
+                                     for (EntityId id : ids) {
+                                         if (auto* p = d.findPiece(id)) {
+                                             if (p->visible == toHidden) {
+                                                 p->visible = !toHidden;
+                                                 changed = true;
+                                             }
+                                         }
+                                     }
+                                     return changed;
+                                 })) {
+        tools_.rebuildSpatialIndex();
+        emit documentModified();
+        refreshLists();
+    }
+}
+
+void SpaceManagerDialog::setAllVisibility(bool visible) {
+    if (history_.executeMutation("space_all", visible ? "全部移回显示空间" : "全部移入隐藏空间", {},
+                                 [visible](pds::geo::PatternDocument& d) {
+                                     bool changed = false;
+                                     for (auto& p : d.pieces) {
+                                         if (p.visible != visible) {
+                                             p.visible = visible;
+                                             changed = true;
+                                         }
+                                     }
+                                     return changed;
+                                 })) {
+        tools_.rebuildSpatialIndex();
+        emit documentModified();
+        refreshLists();
     }
 }
 
@@ -1360,7 +1948,7 @@ void FilterStatusBar::syncFromFilter() {
 }
 
 void FilterStatusBar::setCursorCoords(double xMm, double yMm) {
-    coordsLabel_->setText(QStringLiteral("X: %1  Y: %2 mm").arg(xMm, 0, 'f', 1).arg(yMm, 0, 'f', 1));
+    coordsLabel_->setText(QStringLiteral("X:%1 Y:%2 mm").arg(xMm, 0, 'f', 1).arg(yMm, 0, 'f', 1));
 }
 
 void FilterStatusBar::setToolHint(const QString& hint) {

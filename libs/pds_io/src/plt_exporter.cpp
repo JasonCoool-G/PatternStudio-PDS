@@ -176,12 +176,16 @@ ExportSheet documentToSheet(const PatternDocument& doc) {
             }
         }
 
-        // Notches (pen 2)
+        // Notches (pen 2) — all 6 types (V / U / BOX / T / I / L)
         for (const auto& n : piece.notches) {
-            Vec2 inward{0.0, 1.0};
-            Vec2 a = notchAnchorLocal(piece, n, &inward);
-            Vec2 b = a + inward * std::max(1.0, n.depthMm);
-            sheet.polylines.push_back({{piece.transform.apply(a), piece.transform.apply(b)}, false, "4", 2});
+            auto localPolys = notchLocalPolylines(piece, n, false);
+            for (const auto& lp : localPolys) {
+                if (lp.size() < 2) continue;
+                std::vector<Vec2> wp;
+                wp.reserve(lp.size());
+                for (const auto& pt : lp) wp.push_back(piece.transform.apply(pt));
+                sheet.polylines.push_back({std::move(wp), false, "4", 2});
+            }
         }
 
         // Internals (pen 2)

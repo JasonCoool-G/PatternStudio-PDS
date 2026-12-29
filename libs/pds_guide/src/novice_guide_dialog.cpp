@@ -27,7 +27,7 @@ const std::vector<GuideChapter>& guideChapters() {
             QStringLiteral("1. 5分钟快速上手"),
             QStringLiteral("select"),
             QStringLiteral(
-                "<h2>欢迎使用 PatternStudio PDS</h2>"
+                "<h2>欢迎使用 PatternStudio</h2>"
                 "<p>这是一款对标 <b>Optitex PDS 19</b> 的专业 2D 服装打版改版软件，采用现代 <b>Office Fluent</b> 界面，零基础也能快速上手。</p>"
                 "<h3>三步完成第一次改版</h3>"
                 "<ol>"
@@ -112,7 +112,7 @@ const std::vector<GuideChapter>& guideChapters() {
             QStringLiteral("panel_history_list"),
             QStringLiteral(
                 "<h2>永久操作历史与原版差异叠加</h2>"
-                "<p>每一次编辑（拖动整段自动合并为 1 步）都以紧凑增量记录在右侧「操作历史」面板中，并随 <b>.pdsx</b> 工程文件永久保存。</p>"
+                "<p>每一次编辑（拖动整段自动合并为 1 步）都以紧凑增量记录在右侧「操作历史」面板中，并随 <b>.pds / .pdsx</b> 工程文件永久保存。</p>"
                 "<ul>"
                 "<li><b>点击任意行跳转</b>：瞬间回到任意历史节点复查。</li>"
                 "<li><b>分支安全归档</b>：在历史节点继续编辑时，旧分支自动归档永不丢失。</li>"
@@ -190,7 +190,7 @@ const std::vector<GuideChapter>& guideChapters() {
 // ============================================================================
 NoviceGuideDialog::NoviceGuideDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("PatternStudio PDS — 新手使用指南与快捷键手册"));
+    setWindowTitle(QStringLiteral("PatternStudio — 新手使用指南与快捷键手册"));
     resize(860, 580);
     const bool dark = RichTooltipManager::instance().isDarkTheme();
     if (dark) {
@@ -412,7 +412,7 @@ int NoviceGuideDialog::chapterCount() const {
 // ============================================================================
 OnboardingTourDialog::OnboardingTourDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("快速入门导览 — PatternStudio PDS"));
+    setWindowTitle(QStringLiteral("快速入门导览 — PatternStudio"));
     setFixedSize(560, 360);
     const bool dark = RichTooltipManager::instance().isDarkTheme();
     if (dark) {
@@ -519,7 +519,7 @@ void OnboardingTourDialog::updateStepUi() {
         const char* action;
     };
     static const StepData kSteps[5] = {
-        {"欢迎使用 PatternStudio PDS",
+        {"欢迎使用 PatternStudio",
          "专业 2D 服装打版改版平台，完整对标 Optitex PDS 19 快捷键与工艺流程。\n\n"
          "界面采用清爽的 Office Fluent 风格，所有按钮悬停均提供中文步骤卡片，按 F1 可随时打开新手指南。",
          "立即加载男装衬衫示例"},
@@ -538,7 +538,7 @@ void OnboardingTourDialog::updateStepUi() {
          "后台线程自动求解零重叠排料图，并一键批量导出独立的 .plt 和 .dxf 文件。",
          "打开自动排料窗口"},
         {"第 5 步：永久历史与原版对比",
-         "每一步操作（整段拖动自动合并）均安全保存于 .pdsx 工程文件中。\n\n"
+         "每一步操作（整段拖动自动合并）均安全保存于 .pds / .pdsx 工程文件中。\n\n"
          "在右侧「操作历史」面板单击任意步骤即可瞬间回溯，开启「叠加原版对比」还能以橙色虚线核对改版偏移量。",
          "打开详细新手指南"}
     };

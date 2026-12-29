@@ -63,8 +63,9 @@ public:
     SpatialIndex() = default;
     explicit SpatialIndex(double cellSizeMm);
 
-    void rebuild(const PatternDocument& doc);
+    void rebuild(const PatternDocument& doc, bool hiddenSpace = false);
     void clear();
+    bool isHiddenSpace() const { return hiddenSpace_; }
 
     HitRef hitTest(const PatternDocument& doc, Vec2 worldPos, double radiusMm, uint32_t filterMask) const;
     MarqueeResult marqueeSelect(const PatternDocument& doc, const BBox& rect, bool crossingMode, uint32_t filterMask) const;
@@ -87,6 +88,7 @@ private:
     };
 
     double cellSize_ = 120.0;
+    bool hiddenSpace_ = false;
     size_t totalPoints_ = 0;
     std::vector<std::pair<EntityId, BBox>> pieceBoxes_;
     std::unordered_map<CellKey, std::vector<size_t>, CellKeyHash> grid_;

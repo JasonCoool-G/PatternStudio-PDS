@@ -34,8 +34,9 @@ void SpatialIndex::insertBBox(size_t pieceVecIdx, const BBox& box) {
     }
 }
 
-void SpatialIndex::rebuild(const PatternDocument& doc) {
+void SpatialIndex::rebuild(const PatternDocument& doc, bool hiddenSpace) {
     clear();
+    hiddenSpace_ = hiddenSpace;
     pieceBoxes_.reserve(doc.pieces.size());
     for (size_t i = 0; i < doc.pieces.size(); ++i) {
         const auto& pc = doc.pieces[i];
@@ -43,7 +44,7 @@ void SpatialIndex::rebuild(const PatternDocument& doc) {
         for (const auto& in : pc.internals) totalPoints_ += in.points.size();
         BBox box = pieceWorldBBox(pc);
         pieceBoxes_.emplace_back(pc.id, box);
-        if (pc.visible) insertBBox(i, box);
+        if (pc.visible != hiddenSpace_) insertBBox(i, box);
     }
 }
 
@@ -119,7 +120,7 @@ HitRef SpatialIndex::hitTest(const PatternDocument& doc, Vec2 worldPos, double r
     for (size_t idx : candidates) {
         if (idx >= doc.pieces.size()) continue;
         const auto& pc = doc.pieces[idx];
-        if (!pc.visible) continue;
+        if (pc.visible == hiddenSpace_) continue;
 
         // 1. Outer boundary points
         if (filterMask & (FilterPoint | FilterCurvePoint | FilterCornerPoint)) {
@@ -237,7 +238,7 @@ MarqueeResult SpatialIndex::marqueeSelect(const PatternDocument& doc, const BBox
     for (size_t idx : candidates) {
         if (idx >= doc.pieces.size()) continue;
         const auto& pc = doc.pieces[idx];
-        if (!pc.visible) continue;
+        if (pc.visible == hiddenSpace_) continue;
 
         BBox pBox = pieceBoxes_.empty() ? pieceWorldBBox(pc) : pieceBoxes_[idx].second;
         if (filterMask & FilterPiece) {

@@ -35,7 +35,7 @@ Piece buildPiece(uint64_t& nextId,
     p.fabricType = fabric;
     p.quantityPerSet = qty;
     p.isPairMirrored = pairMirrored;
-    p.seamVisible = true;
+    p.seamVisible = false;
     p.boundary.reserve(pts.size());
     for (const auto& d : pts) {
         ContourPoint cp;
@@ -43,6 +43,7 @@ Piece buildPiece(uint64_t& nextId,
         cp.pos = {d.x, d.y};
         cp.isCurve = d.curve;
         cp.seamAllowance = d.seam;
+        if (d.seam > 1e-4) p.seamVisible = true;
         cp.cornerType = CornerType::Miter;
         p.boundary.push_back(cp);
     }
@@ -96,7 +97,7 @@ void addDrillQuick(Piece& p, uint64_t& nextId, Vec2 pos, double r, const std::st
 PatternDocument makeBodiceBlock() {
     PatternDocument doc;
     doc.styleName = "女装原型上衣 (Bodice Block)";
-    doc.designer = "PatternStudio PDS";
+    doc.designer = "PatternStudio";
     doc.unit = UnitMode::Mm;
 
     // 1. Front Bodice (主布, qty 1)
@@ -204,7 +205,7 @@ PatternDocument makeBodiceBlock() {
 PatternDocument makeClassicShirt() {
     PatternDocument doc;
     doc.styleName = "男装经典衬衫 (Classic Shirt)";
-    doc.designer = "PatternStudio PDS";
+    doc.designer = "PatternStudio";
     doc.unit = UnitMode::Mm;
 
     // Row 1: Main body pieces
@@ -369,7 +370,7 @@ PatternDocument makeClassicShirt() {
 PatternDocument makeALineSkirt() {
     PatternDocument doc;
     doc.styleName = "A字半身裙 (A-Line Skirt)";
-    doc.designer = "PatternStudio PDS";
+    doc.designer = "PatternStudio";
     doc.unit = UnitMode::Mm;
 
     // 1. Front Skirt (主布)

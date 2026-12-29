@@ -27,6 +27,65 @@ int PatternDocument::findPieceIndex(EntityId id) const {
     return -1;
 }
 
+namespace {
+
+Vec2 catmullTangentUnit(const Vec2& prev, const Vec2& curr, const Vec2& next) {
+    Vec2 span = next - prev;
+    if (span.length() > 1e-6) {
+        return span.normalized();
+    }
+    Vec2 fallback = next - curr;
+    return fallback.length() > 1e-6 ? fallback.normalized() : Vec2{1.0, 0.0};
+}
+
+} // namespace
+
+void computeSegmentBezier(const std::vector<ContourPoint>& pts, size_t segIdx, bool closed, Vec2& outC1, Vec2& outC2) {
+    const size_t n = pts.size();
+    if (n < 2) {
+        outC1 = outC2 = (n == 1 ? pts[0].pos : Vec2{});
+        return;
+    }
+    const size_t i = segIdx % n;
+    const auto& a = pts[i];
+    const auto& b = pts[(i + 1) % n];
+    const double segLen = (b.pos - a.pos).length();
+    if (segLen < 1e-6) {
+        outC1 = a.pos;
+        outC2 = b.pos;
+        return;
+    }
+    const bool hasPrev = closed || (i > 0);
+    const bool hasNext = closed || (i + 2 < n);
+    const bool useA = a.isCurve && hasPrev;
+    const bool useB = b.isCurve && hasNext;
+
+    const double prevLen = hasPrev ? (a.pos - pts[(i + n - 1) % n].pos).length() : segLen;
+    const double nextLen = hasNext ? (pts[(i + 2) % n].pos - b.pos).length() : segLen;
+    const double hA = useA ? (std::min(segLen, prevLen) / 3.0) : (segLen / 3.0);
+    const double hB = useB ? (std::min(segLen, nextLen) / 3.0) : (segLen / 3.0);
+
+    if (useA && useB) {
+        const Vec2 ta = catmullTangentUnit(pts[(i + n - 1) % n].pos, a.pos, b.pos);
+        const Vec2 tb = catmullTangentUnit(a.pos, b.pos, pts[(i + 2) % n].pos);
+        outC1 = a.pos + ta * hA;
+        outC2 = b.pos - tb * hB;
+    } else if (useA && !useB) {
+        // Natural endpoint at non-curve corner b: B''(1) = 0 => c2 = (b + c1) / 2 (zero spurious inflection)
+        const Vec2 ta = catmullTangentUnit(pts[(i + n - 1) % n].pos, a.pos, b.pos);
+        outC1 = a.pos + ta * hA;
+        outC2 = (b.pos + outC1) * 0.5;
+    } else if (!useA && useB) {
+        // Natural endpoint at non-curve corner a: B''(0) = 0 => c1 = (a + c2) / 2 (zero spurious inflection)
+        const Vec2 tb = catmullTangentUnit(a.pos, b.pos, pts[(i + 2) % n].pos);
+        outC2 = b.pos - tb * hB;
+        outC1 = (a.pos + outC2) * 0.5;
+    } else {
+        outC1 = a.pos + (b.pos - a.pos) * (1.0 / 3.0);
+        outC2 = b.pos - (b.pos - a.pos) * (1.0 / 3.0);
+    }
+}
+
 std::vector<Vec2> rawBoundaryPoints(const Piece& piece) {
     std::vector<Vec2> pts;
     pts.reserve(piece.boundary.size());
@@ -54,26 +113,8 @@ std::vector<Vec2> tessellateBoundary(const std::vector<ContourPoint>& pts, bool 
             out.push_back(a.pos);
             continue;
         }
-        // Smooth Catmull-Rom -> cubic Bezier with tension softened at corner endpoints
-        Vec2 prev = a.pos;
-        if (a.isCurve && (closed || i > 0)) {
-            prev = pts[(i + n - 1) % n].pos;
-        }
-        Vec2 next = b.pos;
-        if (b.isCurve && (closed || i + 2 < n)) {
-            next = pts[(i + 2) % n].pos;
-        }
-        Vec2 c1 = a.isCurve ? (a.pos + (b.pos - prev) * (1.0 / 6.0)) : (a.pos + (b.pos - a.pos) * (1.0 / 3.0));
-        Vec2 c2 = b.isCurve ? (b.pos - (next - a.pos) * (1.0 / 6.0)) : (b.pos - (b.pos - a.pos) * (1.0 / 3.0));
-        // Clamp handles so extreme spikes never overshoot wildly
-        double segLen = (b.pos - a.pos).length();
-        double maxH = segLen * 0.45;
-        if ((c1 - a.pos).length() > maxH && segLen > 1e-6) {
-            c1 = a.pos + (c1 - a.pos).normalized() * maxH;
-        }
-        if ((c2 - b.pos).length() > maxH && segLen > 1e-6) {
-            c2 = b.pos + (c2 - b.pos).normalized() * maxH;
-        }
+        Vec2 c1, c2;
+        computeSegmentBezier(pts, i, closed, c1, c2);
         auto sampled = sampleCubicBezier(a.pos, c1, c2, b.pos, chordTolMm);
         for (size_t k = 0; k + 1 < sampled.size(); ++k) {
             out.push_back(sampled[k]);
@@ -186,16 +227,9 @@ Vec2 notchAnchorLocal(const Piece& piece, const Notch& notch, Vec2* outInwardNor
     }
 
     // Arc-length parameterized cubic Bézier matching tessellateBoundary & buildContourTable
-    Vec2 prev = a.isCurve ? piece.boundary[(idx + n - 1) % n].pos : a.pos;
-    Vec2 next = b.isCurve ? piece.boundary[(idx + 2) % n].pos : b.pos;
-    Vec2 c1 = a.isCurve ? (a.pos + (b.pos - prev) * (1.0 / 6.0)) : (a.pos + (b.pos - a.pos) * (1.0 / 3.0));
-    Vec2 c2 = b.isCurve ? (b.pos - (next - a.pos) * (1.0 / 6.0)) : (b.pos - (b.pos - a.pos) * (1.0 / 3.0));
-    double segLenChord = (b.pos - a.pos).length();
-    double maxH = segLenChord * 0.45;
-    if ((c1 - a.pos).length() > maxH && segLenChord > 1e-6) c1 = a.pos + (c1 - a.pos).normalized() * maxH;
-    if ((c2 - b.pos).length() > maxH && segLenChord > 1e-6) c2 = b.pos + (c2 - b.pos).normalized() * maxH;
-
-    auto sampled = sampleCubicBezier(a.pos, c1, c2, b.pos, 0.5);
+    Vec2 c1, c2;
+    computeSegmentBezier(piece.boundary, static_cast<size_t>(idx), true, c1, c2);
+    auto sampled = sampleCubicBezier(a.pos, c1, c2, b.pos, 0.25);
     if (sampled.size() < 2) {
         Vec2 pos = a.pos + (b.pos - a.pos) * t;
         if (outInwardNormal) {
@@ -224,6 +258,56 @@ Vec2 notchAnchorLocal(const Piece& piece, const Notch& notch, Vec2* outInwardNor
         *outInwardNormal = Vec2{-dir.y * windSign, dir.x * windSign};
     }
     return pos;
+}
+
+std::vector<std::vector<Vec2>> notchLocalPolylines(const Piece& piece, const Notch& notch, bool projectToSeam) {
+    Vec2 inward{0.0, 1.0};
+    Vec2 a = notchAnchorLocal(piece, notch, &inward);
+    if (projectToSeam) {
+        a = projectNotchToSeam(piece, notch);
+    }
+    if (inward.lengthSq() < 1e-12) inward = {0.0, 1.0};
+    inward = inward.normalized();
+    Vec2 t{-inward.y, inward.x};
+
+    const double d = std::max(1.0, notch.depthMm);
+    const double w = std::max(1.0, notch.widthMm);
+    const double hw = std::max(0.5, w * 0.5);
+
+    switch (notch.type) {
+        case NotchType::VNotch:
+            return {{a - t * hw, a + inward * d, a + t * hw}};
+        case NotchType::UNotch: {
+            const double r = std::min(hw, d * 0.5);
+            const Vec2 center = a + inward * (d - r);
+            std::vector<Vec2> poly;
+            poly.reserve(15);
+            poly.push_back(a - t * hw);
+            poly.push_back(center - t * r);
+            constexpr int kArcSteps = 12;
+            constexpr double kPi = 3.14159265358979323846;
+            for (int i = 1; i < kArcSteps; ++i) {
+                const double ang = kPi * (static_cast<double>(i) / static_cast<double>(kArcSteps));
+                // Sweeps from -t (ang=0) through +inward (ang=pi/2) to +t (ang=pi)
+                poly.push_back(center - t * (std::cos(ang) * r) + inward * (std::sin(ang) * r));
+            }
+            poly.push_back(center + t * r);
+            poly.push_back(a + t * hw);
+            return {std::move(poly)};
+        }
+        case NotchType::Castle:
+            return {{a - t * hw, a - t * hw + inward * d, a + t * hw + inward * d, a + t * hw}};
+        case NotchType::TNotch:
+            return {
+                {a, a + inward * d},
+                {a + inward * d - t * hw, a + inward * d + t * hw}
+            };
+        case NotchType::LNotch:
+            return {{a, a + inward * d, a + inward * d + t * w}};
+        case NotchType::Slit:
+        default:
+            return {{a, a + inward * d}};
+    }
 }
 
 void ensureValidIds(PatternDocument& doc) {
@@ -256,14 +340,8 @@ double segmentArcLength(const Piece& piece, int segIdx) {
     if (!a.isCurve && !b.isCurve) {
         return (b.pos - a.pos).length();
     }
-    Vec2 prev = a.isCurve ? piece.boundary[(idx + n - 1) % n].pos : a.pos;
-    Vec2 next = b.isCurve ? piece.boundary[(idx + 2) % n].pos : b.pos;
-    Vec2 c1 = a.isCurve ? (a.pos + (b.pos - prev) * (1.0 / 6.0)) : (a.pos + (b.pos - a.pos) * (1.0 / 3.0));
-    Vec2 c2 = b.isCurve ? (b.pos - (next - a.pos) * (1.0 / 6.0)) : (b.pos - (b.pos - a.pos) * (1.0 / 3.0));
-    double segLen = (b.pos - a.pos).length();
-    double maxH = segLen * 0.45;
-    if ((c1 - a.pos).length() > maxH && segLen > 1e-6) c1 = a.pos + (c1 - a.pos).normalized() * maxH;
-    if ((c2 - b.pos).length() > maxH && segLen > 1e-6) c2 = b.pos + (c2 - b.pos).normalized() * maxH;
+    Vec2 c1, c2;
+    computeSegmentBezier(piece.boundary, static_cast<size_t>(idx), true, c1, c2);
     auto sampled = sampleCubicBezier(a.pos, c1, c2, b.pos, 0.25);
     return polygonPerimeter(sampled, false);
 }

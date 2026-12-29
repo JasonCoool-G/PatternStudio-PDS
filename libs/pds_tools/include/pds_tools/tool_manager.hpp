@@ -83,6 +83,22 @@ struct PendingMoveConfirm {
     double angleDeg = 0.0;
 };
 
+struct PendingNotchConfirm {
+    bool active = false;
+    bool isOnExistingPoint = false;
+    pds::geo::EntityId pieceId = pds::geo::kInvalidId;
+    std::string pieceName;
+    int origSegIdx = -1;
+    double origT = 0.5;
+    double segLenMm = 0.0;
+    double distFromPrevMm = 0.0;
+    double distToNextMm = 0.0;
+    bool pointInserted = true;
+    pds::geo::NotchType notchType = pds::geo::NotchType::VNotch;
+    double depthMm = 4.0;
+    double widthMm = 3.0;
+};
+
 class PDS_TOOLS_API ToolManager {
 public:
     explicit ToolManager(pds::history::HistoryManager& history);
@@ -99,6 +115,8 @@ public:
 
     void rebuildSpatialIndex();
     const pds::geo::SpatialIndex& spatialIndex() const { return spatial_; }
+    bool viewingHiddenSpace() const { return viewingHiddenSpace_; }
+    void setViewingHiddenSpace(bool hidden);
 
     // Canvas pointer events (world coordinates in mm)
     bool onMousePress(pds::geo::Vec2 worldPos, double hitRadiusMm, bool shiftDown, bool ctrlDown);
@@ -154,6 +172,12 @@ public:
     void clearPendingMoveConfirm() { pendingMoveConfirm_.active = false; }
     bool adjustLastPointMove(double dxMm, double dyMm);
     bool cancelLastPointMove();
+
+    PendingNotchConfirm pendingNotchConfirm() const { return pendingNotchConfirm_; }
+    void clearPendingNotchConfirm() { pendingNotchConfirm_.active = false; }
+    bool adjustLastNotchPlacement(double distFromPrevMm, bool insertPoint,
+                                  pds::geo::NotchType type, double depthMm, double widthMm);
+    bool cancelLastNotchPlacement();
     bool compareSelectedSegments();
 
     // Round 5 complete 12-category Optitex PDS 19 actions
@@ -189,6 +213,8 @@ public:
     double defaultNotchDepthMm = 4.0;
     double defaultNotchWidthMm = 3.0;
     pds::geo::NotchType defaultNotchType = pds::geo::NotchType::VNotch;
+    bool defaultNotchInsertPoint = true;
+    bool skipNotchDialog = false;
     double defaultDartWidthMm = 24.0;
     double defaultDartDepthMm = 90.0;
     double defaultFilletRadiusMm = 15.0;
@@ -202,6 +228,7 @@ public:
 private:
     pds::history::HistoryManager& history_;
     pds::geo::SpatialIndex spatial_;
+    bool viewingHiddenSpace_ = false;
     SelectionFilter filter_;
     SelectionState selection_;
     ToolId activeTool_ = ToolId::Select;
@@ -246,6 +273,8 @@ private:
     bool clickMoveActive_ = false;
     pds::geo::Vec2 clickMoveOriginWorld_;
     PendingMoveConfirm pendingMoveConfirm_;
+    PendingNotchConfirm pendingNotchConfirm_;
+    bool hasLastNotchStep_ = false;
     std::vector<std::pair<pds::geo::EntityId, std::vector<pds::geo::EntityId>>> lastMovedPts_;
     double lastMovedDx_ = 0.0;
     double lastMovedDy_ = 0.0;

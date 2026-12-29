@@ -91,10 +91,17 @@ EntityId addPointOnSegment(Piece& piece, int segIdx, double t, bool isCurve, uin
     if (n < 2) return kInvalidId;
     segIdx = ((segIdx % n) + n) % n;
     int nextIdx = (segIdx + 1) % n;
-    t = clampDouble(t, 0.02, 0.98);
+    t = clampDouble(t, 0.0005, 0.9995);
     ContourPoint np;
     np.id = nextId++;
-    np.pos = piece.boundary[segIdx].pos + (piece.boundary[nextIdx].pos - piece.boundary[segIdx].pos) * t;
+    if (piece.boundary[segIdx].isCurve || piece.boundary[nextIdx].isCurve) {
+        Notch probe;
+        probe.segmentIndex = segIdx;
+        probe.t = t;
+        np.pos = notchAnchorLocal(piece, probe);
+    } else {
+        np.pos = piece.boundary[segIdx].pos + (piece.boundary[nextIdx].pos - piece.boundary[segIdx].pos) * t;
+    }
     np.isCurve = isCurve;
     np.seamAllowance = piece.boundary[segIdx].seamAllowance;
     np.cornerType = piece.boundary[segIdx].cornerType;
@@ -1125,15 +1132,9 @@ ContourPolylineTable buildContourTable(const Piece& piece, bool useSewLine) {
         if (!a.isCurve && !b.isCurve) {
             sub = {a.pos, b.pos};
         } else {
-            Vec2 prev = a.isCurve ? bd[(i + n - 1) % n].pos : a.pos;
-            Vec2 next = b.isCurve ? bd[(i + 2) % n].pos : b.pos;
-            Vec2 c1 = a.isCurve ? (a.pos + (b.pos - prev) * (1.0 / 6.0)) : (a.pos + (b.pos - a.pos) * (1.0 / 3.0));
-            Vec2 c2 = b.isCurve ? (b.pos - (next - a.pos) * (1.0 / 6.0)) : (b.pos - (b.pos - a.pos) * (1.0 / 3.0));
-            double segLen = (b.pos - a.pos).length();
-            double maxH = segLen * 0.45;
-            if ((c1 - a.pos).length() > maxH && segLen > 1e-6) c1 = a.pos + (c1 - a.pos).normalized() * maxH;
-            if ((c2 - b.pos).length() > maxH && segLen > 1e-6) c2 = b.pos + (c2 - b.pos).normalized() * maxH;
-            sub = sampleCubicBezier(a.pos, c1, c2, b.pos, 0.5);
+            Vec2 c1, c2;
+            computeSegmentBezier(bd, i, true, c1, c2);
+            sub = sampleCubicBezier(a.pos, c1, c2, b.pos, 0.25);
         }
         size_t m = sub.size();
         // True arc-length parameterization within segment i so segT matches notchAnchorLocal exactly!

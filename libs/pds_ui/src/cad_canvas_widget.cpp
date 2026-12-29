@@ -90,6 +90,7 @@ CadCanvasWidget::CadCanvasWidget(pds::history::HistoryManager& history,
 void CadCanvasWidget::buildFloatingNumericBar() {
     numericBar_ = new QWidget(this);
     numericBar_->setObjectName("NumericBar");
+    numericBar_->setAttribute(Qt::WA_StyledBackground, true);
     auto* lay = new QHBoxLayout(numericBar_);
     lay->setContentsMargins(10, 5, 8, 5);
     lay->setSpacing(6);
@@ -197,6 +198,12 @@ void CadCanvasWidget::setShowCursorToolHint(bool on) {
     update();
 }
 
+void CadCanvasWidget::setLineStyleConfig(const CadLineStyleConfig& cfg) {
+    lineStyleConfig_ = cfg;
+    ++sceneVersion_;
+    update();
+}
+
 void CadCanvasWidget::setSyntheticCursorPos(const QPointF& screenPos) {
     hasSyntheticCursor_ = true;
     cursorInside_ = true;
@@ -236,7 +243,12 @@ Vec2 CadCanvasWidget::screenToWorld(const QPointF& s) const {
 
 void CadCanvasWidget::fitAll(double marginPx) {
     const auto& doc = history_.document();
-    BBox bb = pds::geo::documentWorldBBox(doc);
+    const bool showHidden = tools_.viewingHiddenSpace();
+    BBox bb;
+    for (const auto& pc : doc.pieces) {
+        if (pc.visible == showHidden) continue;
+        bb.expand(pds::geo::pieceWorldBBox(pc));
+    }
     if (!bb.valid() || bb.width() < 1e-3 || bb.height() < 1e-3) {
         camCenter_ = {0.0, 0.0};
         zoom_ = 0.55;
@@ -244,14 +256,20 @@ void CadCanvasWidget::fitAll(double marginPx) {
         return;
     }
     const double usableW = std::max(80.0, width() - marginPx * 2.0 - 24.0);
-    const double usableH = std::max(80.0, height() - marginPx * 2.0 - 60.0);
+    const double usableH = std::max(80.0, height() - marginPx * 2.0 - 52.0);
     const double zx = usableW / bb.width();
     const double zy = usableH / bb.height();
     zoom_ = std::clamp(std::min(zx, zy), 0.02, 20.0);
     camCenter_ = bb.center();
     // Slight upward shift to clear floating numeric bar
-    camCenter_.y -= 18.0 / zoom_;
+    camCenter_.y -= 16.0 / zoom_;
     update();
+}
+
+void CadCanvasWidget::focusPiece(pds::geo::EntityId pieceId) {
+    const auto* pc = history_.document().findPiece(pieceId);
+    if (!pc) return;
+    zoomToWorldRect(pds::geo::pieceWorldBBox(*pc), 56.0);
 }
 
 void CadCanvasWidget::zoomToWorldRect(const BBox& worldRect, double marginPx) {
@@ -273,8 +291,8 @@ void CadCanvasWidget::zoomAt(const QPointF& screenPos, double factor) {
 
 void CadCanvasWidget::ensureCacheValid(double chordTolMm) {
     const bool tolChanged = (cachedChordTol_ < 0.0) ||
-                            (chordTolMm < cachedChordTol_ * 0.45) ||
-                            (chordTolMm > cachedChordTol_ * 2.2);
+                            (chordTolMm < cachedChordTol_ * 0.65) ||
+                            (chordTolMm > cachedChordTol_ * 1.55);
     if (!cacheDirty_ && !tolChanged) return;
 
     const auto& doc = history_.document();
@@ -512,7 +530,7 @@ void CadCanvasWidget::drawPieceDetails(QPainter& p, const Piece& piece, const Ca
         const QPointF gs = worldToScreen(piece.transform.apply(piece.grainline.start));
         const QPointF ge = worldToScreen(piece.transform.apply(piece.grainline.end));
         const QColor gCol = darkCanvas_ ? QColor(124, 196, 255, 190) : QColor(15, 108, 189, 170);
-        p.setPen(QPen(gCol, 1.3));
+        p.setPen(buildCosmeticPen(gCol, lineStyleConfig_.grainline, lineStyleConfig_.dashScale));
         p.drawLine(gs, ge);
         const QPointF dir = ge - gs;
         const double len = std::hypot(dir.x(), dir.y());
@@ -529,42 +547,26 @@ void CadCanvasWidget::drawPieceDetails(QPainter& p, const Piece& piece, const Ca
         }
     }
 
-    // Notches
+    // Notches (all 6 types: V / U / BOX / T / I / L)
     const QColor notchCol = darkCanvas_ ? QColor(255, 179, 71) : QColor(202, 80, 16);
-    p.setPen(QPen(notchCol, 1.6));
+    p.setPen(buildCosmeticPen(notchCol, lineStyleConfig_.notchLine, lineStyleConfig_.dashScale));
+    p.setBrush(Qt::NoBrush);
     for (const auto& nt : piece.notches) {
-        Vec2 inN;
-        Vec2 anchorL = pds::geo::notchAnchorLocal(piece, nt, &inN);
-        Vec2 anchorW = piece.transform.apply(anchorL);
-        Vec2 nW = piece.transform.applyVector(inN).normalized();
-        Vec2 tW = nW.perp();
-        const double d = std::max(3.5, nt.depthMm);
-        const double hw = std::max(1.5, nt.widthMm * 0.5);
-        const QPointF a = worldToScreen(anchorW);
-        const QPointF tip = worldToScreen(anchorW + nW * d);
-        if (nt.type == NotchType::VNotch) {
-            p.drawLine(worldToScreen(anchorW - tW * hw), tip);
-            p.drawLine(worldToScreen(anchorW + tW * hw), tip);
-        } else if (nt.type == NotchType::TNotch) {
-            p.drawLine(a, tip);
-            p.drawLine(worldToScreen(anchorW + nW * d - tW * hw),
-                       worldToScreen(anchorW + nW * d + tW * hw));
-        } else if (nt.type == NotchType::Castle) {
-            const QPointF p1 = worldToScreen(anchorW - tW * hw);
-            const QPointF p2 = worldToScreen(anchorW - tW * hw + nW * d);
-            const QPointF p3 = worldToScreen(anchorW + tW * hw + nW * d);
-            const QPointF p4 = worldToScreen(anchorW + tW * hw);
-            p.drawLine(p1, p2);
-            p.drawLine(p2, p3);
-            p.drawLine(p3, p4);
-        } else {
-            p.drawLine(a, tip);
+        const auto localPolys = pds::geo::notchLocalPolylines(piece, nt, false);
+        for (const auto& lp : localPolys) {
+            if (lp.size() < 2) continue;
+            QPainterPath path;
+            path.moveTo(worldToScreen(piece.transform.apply(lp.front())));
+            for (size_t i = 1; i < lp.size(); ++i) {
+                path.lineTo(worldToScreen(piece.transform.apply(lp[i])));
+            }
+            p.drawPath(path);
         }
     }
 
     // Drill holes
     const QColor drillCol = darkCanvas_ ? QColor(255, 118, 117) : QColor(196, 43, 28);
-    p.setPen(QPen(drillCol, 1.3));
+    p.setPen(buildCosmeticPen(drillCol, lineStyleConfig_.drillLine, lineStyleConfig_.dashScale));
     p.setBrush(Qt::NoBrush);
     for (const auto& dh : piece.drillHoles) {
         const QPointF c = worldToScreen(piece.transform.apply(dh.pos));
@@ -581,7 +583,7 @@ void CadCanvasWidget::drawPieceDetails(QPainter& p, const Piece& piece, const Ca
         const int n = static_cast<int>(piece.boundary.size());
         const Vec2 a = piece.transform.apply(piece.boundary[sr.segIdx].pos);
         const Vec2 b = piece.transform.apply(piece.boundary[(sr.segIdx + 1) % n].pos);
-        p.setPen(QPen(QColor("#0F6CBD"), 3.2, Qt::SolidLine, Qt::RoundCap));
+        p.setPen(buildCosmeticPen(QColor("#0F6CBD"), lineStyleConfig_.primaryOutline, lineStyleConfig_.dashScale, true, 1.4));
         p.drawLine(worldToScreen(a), worldToScreen(b));
     }
 
@@ -612,7 +614,11 @@ void CadCanvasWidget::drawPieceDetails(QPainter& p, const Piece& piece, const Ca
             if (isSel) {
                 p.setPen(QPen(QColor("#FFFFFF"), 1.6));
                 p.setBrush(QColor("#0F6CBD"));
-                p.drawEllipse(sp, 5.2, 5.2);
+                if (cp.isCurve) {
+                    p.drawEllipse(sp, 5.0, 5.0);
+                } else {
+                    p.drawRect(QRectF(sp.x() - 4.6, sp.y() - 4.6, 9.2, 9.2));
+                }
             } else if (cp.isCurve) {
                 p.setPen(QPen(QColor("#0F6CBD"), 1.1));
                 p.setBrush(darkCanvas_ ? QColor("#1E2228") : QColor("#FFFFFF"));
@@ -734,14 +740,20 @@ void CadCanvasWidget::drawToolOverlays(QPainter& p) {
                 p.drawLine(gs, ge);
             }
 
-            // Transformed notches
-            p.setPen(QPen(QColor("#CA5010"), 1.5));
+            // Transformed notches (all 6 types)
+            p.setPen(QPen(QColor("#CA5010"), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::NoBrush);
             for (const auto& nt : piece->notches) {
-                Vec2 inN;
-                Vec2 anchorL = pds::geo::notchAnchorLocal(*piece, nt, &inN);
-                Vec2 anchorW = prev.walkTransform.apply(anchorL);
-                Vec2 nW = prev.walkTransform.applyVector(inN).normalized();
-                p.drawLine(worldToScreen(anchorW), worldToScreen(anchorW + nW * std::max(4.0, nt.depthMm)));
+                const auto localPolys = pds::geo::notchLocalPolylines(*piece, nt, false);
+                for (const auto& lp : localPolys) {
+                    if (lp.size() < 2) continue;
+                    QPainterPath path;
+                    path.moveTo(worldToScreen(prev.walkTransform.apply(lp.front())));
+                    for (size_t i = 1; i < lp.size(); ++i) {
+                        path.lineTo(worldToScreen(prev.walkTransform.apply(lp[i])));
+                    }
+                    p.drawPath(path);
+                }
             }
         }
 
@@ -969,13 +981,15 @@ void CadCanvasWidget::drawSeamLegend(QPainter& p) {
 
     // Solid swatch
     const qreal yMid = r.center().y();
-    p.setPen(QPen(solidCol, 2.2, Qt::SolidLine, Qt::RoundCap));
+    CadLineSpec solidSwatchSpec = lineStyleConfig_.primaryOutline;
+    solidSwatchSpec.widthPx = std::clamp(solidSwatchSpec.widthPx, 0.8, 2.6);
+    p.setPen(buildCosmeticPen(solidCol, solidSwatchSpec, lineStyleConfig_.dashScale));
     p.drawLine(QPointF(r.left() + 10.0, yMid), QPointF(r.left() + 26.0, yMid));
 
     // Dash swatch
-    QPen dp(dashCol, 1.8, Qt::CustomDashLine, Qt::FlatCap);
-    dp.setDashPattern({4.5, 3.0});
-    p.setPen(dp);
+    CadLineSpec seamSwatchSpec = lineStyleConfig_.seamLine;
+    seamSwatchSpec.widthPx = std::clamp(seamSwatchSpec.widthPx, 0.8, 2.4);
+    p.setPen(buildCosmeticPen(dashCol, seamSwatchSpec, lineStyleConfig_.dashScale));
     p.drawLine(QPointF(r.left() + 30.0, yMid), QPointF(r.left() + 46.0, yMid));
 
     p.setPen(darkCanvas_ ? QColor("#E6EDF3") : QColor("#323130"));
@@ -1067,6 +1081,8 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
     mix(static_cast<uint64_t>(showSeam_ ? 1 : 0));
     mix(static_cast<uint64_t>(showSegLengths_ ? 1 : 0));
     mix(static_cast<uint64_t>(showOriginalDiff_ ? 1 : 0));
+    mix(static_cast<uint64_t>(tools_.viewingHiddenSpace() ? 1 : 0));
+    mix(lineStyleConfig_.hash());
     mix(static_cast<uint64_t>(walkActive ? 1 : 0));
     mix(static_cast<uint64_t>(walkingOriginId));
     mix(static_cast<uint64_t>(sel.pieceIds.size()));
@@ -1104,14 +1120,17 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
 
         bgCache_ = QPixmap(qRound(width() * dpr), qRound(height() * dpr));
         bgCache_.setDevicePixelRatio(dpr);
-        const QColor bg = darkCanvas_ ? QColor("#1B2028") : QColor("#FFFFFF");
+        const bool viewingHidden = tools_.viewingHiddenSpace();
+        const QColor bg = viewingHidden
+            ? (darkCanvas_ ? QColor("#14232B") : QColor("#E4EEF2"))
+            : (darkCanvas_ ? QColor("#1B2028") : QColor("#FFFFFF"));
         bgCache_.fill(bg);
 
         QPainter sp(&bgCache_);
         drawGridAndAxes(sp, viewWorld);
 
-        // Adaptive chord tolerance from current zoom level
-        const double chordTol = std::clamp(0.85 / std::max(0.01, zoom_), 0.2, 6.0);
+        // Adaptive chord tolerance from current zoom level (sharp smooth curves even when zoomed in)
+        const double chordTol = std::clamp(0.30 / std::max(0.01, zoom_), 0.05, 4.0);
         ensureCacheValid(chordTol);
 
         if (showOriginalDiff_) {
@@ -1133,31 +1152,28 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
         sp.save();
         sp.setTransform(worldToScr);
 
-        static const QVector<qreal> kLongDash{7.0, 5.0};
-        QPen cutSecondaryPen(darkCanvas_ ? QColor("#FF8C5A") : QColor("#D83B01"), 1.6,
-                             denseScene ? Qt::SolidLine : Qt::CustomDashLine);
-        if (!denseScene) cutSecondaryPen.setDashPattern(kLongDash);
-        cutSecondaryPen.setCosmetic(true);
-
-        QPen sewSecondaryPen(darkCanvas_ ? QColor("#58A6FF") : QColor("#0F6CBD"), 1.6,
-                             denseScene ? Qt::SolidLine : Qt::CustomDashLine);
-        if (!denseScene) sewSecondaryPen.setDashPattern(kLongDash);
-        sewSecondaryPen.setCosmetic(true);
-
-        QPen primarySelectedPen(QColor("#0F6CBD"), 2.4, Qt::SolidLine);
-        primarySelectedPen.setCosmetic(true);
-        QPen intLinePen(darkCanvas_ ? QColor("#7CC4FF") : QColor("#2B6CB0"), 1.1, Qt::SolidLine);
-        intLinePen.setCosmetic(true);
-        QPen dartPen(darkCanvas_ ? QColor("#D2A8FF") : QColor("#7A3E9D"), 1.15,
-                     denseScene ? Qt::SolidLine : Qt::DashDotLine);
-        dartPen.setCosmetic(true);
+        QPen cutSecondaryPen = buildCosmeticPen(
+            darkCanvas_ ? QColor("#FF8C5A") : QColor("#D83B01"),
+            lineStyleConfig_.seamLine, lineStyleConfig_.dashScale, denseScene);
+        QPen sewSecondaryPen = buildCosmeticPen(
+            darkCanvas_ ? QColor("#58A6FF") : QColor("#0F6CBD"),
+            lineStyleConfig_.seamLine, lineStyleConfig_.dashScale, denseScene);
+        QPen primarySelectedPen = buildCosmeticPen(
+            QColor("#0F6CBD"), lineStyleConfig_.primaryOutline, lineStyleConfig_.dashScale, false, 0.65);
+        QPen intLinePen = buildCosmeticPen(
+            darkCanvas_ ? QColor("#7CC4FF") : QColor("#2B6CB0"),
+            lineStyleConfig_.internalLine, lineStyleConfig_.dashScale, denseScene);
+        QPen dartPen = buildCosmeticPen(
+            darkCanvas_ ? QColor("#D2A8FF") : QColor("#7A3E9D"),
+            lineStyleConfig_.dartLine, lineStyleConfig_.dashScale, denseScene);
 
         std::vector<size_t> visibleIndices;
         visibleIndices.reserve(doc.pieces.size());
 
+        const bool viewingHiddenSpace = tools_.viewingHiddenSpace();
         for (size_t i = 0; i < doc.pieces.size(); ++i) {
             const auto& piece = doc.pieces[i];
-            if (!piece.visible) continue;
+            if (piece.visible == viewingHiddenSpace) continue;
             auto it = cacheIndexById_.find(piece.id);
             if (it == cacheIndexById_.end()) continue;
             const auto& cp = cachedPieces_[it->second];
@@ -1167,7 +1183,11 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
             visibleIndices.push_back(i);
             const bool isSel = sel.pieceIds.count(piece.id) > 0;
             const bool isWalkOrigin = (piece.id == walkingOriginId);
-            const bool hasSeam = showSeam_ && piece.seamVisible && cp.worldCutPoly.size() >= 3 && cp.worldSewPoly.size() >= 3;
+            const bool pieceHasNonZeroSeam = std::any_of(
+                piece.boundary.begin(), piece.boundary.end(),
+                [](const pds::geo::ContourPoint& cp) { return cp.seamAllowance > 1e-4; });
+            const bool hasSeam = showSeam_ && piece.seamVisible && pieceHasNonZeroSeam &&
+                                 cp.worldCutPoly.size() >= 3 && cp.worldSewPoly.size() >= 3;
             const double scrSpan = std::max(cp.worldBBox.width(), cp.worldBBox.height()) * zoom_;
             const bool drawSecondary = !(denseScene && scrSpan < 260.0);
 
@@ -1176,11 +1196,12 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
             if (isWalkOrigin) fill.setAlpha(45);
             sp.setBrush(fill);
 
-            QPen fabPrimaryPen(isSel ? QColor("#3AA0FF") : fabCol, isSel ? 2.4 : 2.0, Qt::SolidLine);
-            fabPrimaryPen.setCosmetic(true);
-            QPen fabCutPrimaryPen(isSel ? QColor("#3AA0FF") : (darkCanvas_ ? QColor("#E6EAF0") : QColor("#1B1A19")),
-                                  isSel ? 2.4 : 2.0, Qt::SolidLine);
-            fabCutPrimaryPen.setCosmetic(true);
+            QPen fabPrimaryPen = buildCosmeticPen(
+                isSel ? QColor("#3AA0FF") : fabCol,
+                lineStyleConfig_.primaryOutline, lineStyleConfig_.dashScale, false, isSel ? 0.55 : 0.0);
+            QPen fabCutPrimaryPen = buildCosmeticPen(
+                isSel ? QColor("#3AA0FF") : (darkCanvas_ ? QColor("#E6EAF0") : QColor("#1B1A19")),
+                lineStyleConfig_.primaryOutline, lineStyleConfig_.dashScale, false, isSel ? 0.55 : 0.0);
 
             if (isWalkOrigin) sp.setOpacity(0.42);
             if (hasSeam) {
@@ -1255,6 +1276,25 @@ void CadCanvasWidget::paintEvent(QPaintEvent* event) {
         sp.setRenderHint(QPainter::Antialiasing, true);
         drawRulers(sp);
         drawSeamLegend(sp);
+        if (tools_.viewingHiddenSpace()) {
+            size_t hidCount = 0;
+            for (const auto& pc : doc.pieces) {
+                if (!pc.visible) ++hidCount;
+            }
+            const QString msg = QStringLiteral("隐藏空间（共 %1 片） · 点击底部「显示空间」可切回").arg(hidCount);
+            QFont bf = sp.font();
+            bf.setPointSize(11);
+            bf.setBold(true);
+            sp.setFont(bf);
+            const QFontMetrics fm(bf);
+            const int bw = fm.horizontalAdvance(msg) + 28;
+            const QRectF banner((width() - bw) * 0.5, 26.0, bw, 28.0);
+            sp.setPen(QPen(darkCanvas_ ? QColor("#45C4B0") : QColor("#0F766E"), 1.2));
+            sp.setBrush(darkCanvas_ ? QColor(20, 48, 56, 228) : QColor(224, 244, 242, 238));
+            sp.drawRoundedRect(banner, 14.0, 14.0);
+            sp.setPen(darkCanvas_ ? QColor("#A7F3E6") : QColor("#0F524C"));
+            sp.drawText(banner, Qt::AlignCenter, msg);
+        }
         sp.end();
         lastVisiblePieces_ = visibleCount;
     }
@@ -1286,6 +1326,11 @@ void CadCanvasWidget::mousePressEvent(QMouseEvent* event) {
         (event->button() == Qt::LeftButton && spaceDown_)) {
         panning_ = true;
         panLastScreen_ = event->position();
+        if (event->button() == Qt::MiddleButton) {
+            midClickCandidate_ = true;
+            midDragged_ = false;
+            midPressScreen_ = event->position();
+        }
         setCursor(Qt::ClosedHandCursor);
         event->accept();
         return;
@@ -1314,6 +1359,9 @@ void CadCanvasWidget::mousePressEvent(QMouseEvent* event) {
         if (tools_.pendingMoveConfirm().active && !tools_.skipMovePointDialog) {
             emit moveConfirmRequested();
         }
+        if (tools_.pendingNotchConfirm().active && !tools_.skipNotchDialog) {
+            emit notchConfirmRequested();
+        }
         emit statusHintChanged(QString::fromStdString(tools_.preview().statusMessage));
         update();
         event->accept();
@@ -1322,10 +1370,6 @@ void CadCanvasWidget::mousePressEvent(QMouseEvent* event) {
 
 void CadCanvasWidget::showContextMenu(const QPoint& globalPos) {
     QMenu menu(this);
-    menu.setStyleSheet(
-        "QMenu { background:#FFFFFF; border:1px solid #C8C6C4; border-radius:6px; padding:4px; }"
-        "QMenu::item { padding:5px 20px 5px 12px; border-radius:4px; }"
-        "QMenu::item:selected { background:#E5F0FA; color:#0A4D86; }");
 
     if (tools_.isWalkPairActive()) {
         auto addAct = [&](const QString& label, const QString& id) {
@@ -1374,12 +1418,25 @@ void CadCanvasWidget::showContextMenu(const QPoint& globalPos) {
         addTool(QStringLiteral("拼合走边 (W)"), pds::tools::ToolId::WalkPiece);
         menu.addSeparator();
         addAct(QStringLiteral("删除选中 (Del)"), "delete_selection");
+        if (!tools_.selection().pieceIds.empty()) {
+            if (tools_.viewingHiddenSpace()) {
+                addAct(QStringLiteral("移回显示空间（显示）"), "show_selected_pieces");
+            } else {
+                addAct(QStringLiteral("移入隐藏空间（隐藏）"), "hide_selected_pieces");
+            }
+        }
         addAct(QStringLiteral("返回选择工具 (Z)"), "escape_select");
     }
     menu.exec(globalPos);
 }
 
 void CadCanvasWidget::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() == Qt::MiddleButton) {
+        fitAll();
+        emit statusHintChanged(QStringLiteral("已居中填满整个工作区。"));
+        event->accept();
+        return;
+    }
     if (event->button() != Qt::LeftButton || tools_.activeTool() != pds::tools::ToolId::Select) {
         QWidget::mouseDoubleClickEvent(event);
         return;
@@ -1501,6 +1558,9 @@ void CadCanvasWidget::mouseMoveEvent(QMouseEvent* event) {
     emit cursorWorldMoved(w.x, w.y);
 
     if (panning_) {
+        if (midClickCandidate_ && (event->position() - midPressScreen_).manhattanLength() > 4.0) {
+            midDragged_ = true;
+        }
         const QPointF delta = event->position() - panLastScreen_;
         panLastScreen_ = event->position();
         camCenter_.x -= delta.x() / zoom_;
@@ -1536,8 +1596,15 @@ void CadCanvasWidget::flushCoalescedMove() {
 
 void CadCanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
     if (panning_ && (event->button() == Qt::MiddleButton || event->button() == Qt::LeftButton)) {
+        const bool doMiddleFit = (event->button() == Qt::MiddleButton && midClickCandidate_ && !midDragged_);
         panning_ = false;
+        midClickCandidate_ = false;
+        midDragged_ = false;
         setCursor(spaceDown_ ? Qt::OpenHandCursor : Qt::CrossCursor);
+        if (doMiddleFit) {
+            fitAll();
+            emit statusHintChanged(QStringLiteral("已居中填满整个工作区。"));
+        }
         event->accept();
         return;
     }
@@ -1556,6 +1623,9 @@ void CadCanvasWidget::mouseReleaseEvent(QMouseEvent* event) {
         emit walkStateChanged();
         if (tools_.pendingMoveConfirm().active && !tools_.skipMovePointDialog) {
             emit moveConfirmRequested();
+        }
+        if (tools_.pendingNotchConfirm().active && !tools_.skipNotchDialog) {
+            emit notchConfirmRequested();
         }
         emit statusHintChanged(QString::fromStdString(tools_.preview().statusMessage));
         update();

@@ -8,6 +8,8 @@ namespace pds::history {
 
 struct ProjectLoadResult {
     bool ok = false;
+    bool isUnsupportedBinary = false;
+    std::string detectedFormat; // "pdsx", "json", etc.
     std::string error;
     std::string nestingConfigJson;
 };
@@ -23,6 +25,18 @@ public:
 
     static ProjectLoadResult loadPdsx(const std::string& filePath,
                                       HistoryManager& outHistory);
+
+    // Saves PatternStudio project container to .pds or .pdsx (atomic write + CRC32).
+    static bool saveProject(const std::string& filePath,
+                            const HistoryManager& history,
+                            const std::string& nestingConfigJson = "",
+                            std::string* outError = nullptr);
+
+    // Auto-detects PDSX0001 container or plain UTF-8 JSON inside .pds/.pdsx files.
+    // Proprietary/binary files (such as native Optitex .pds) return ok=false,
+    // isUnsupportedBinary=true without modifying outHistory.
+    static ProjectLoadResult loadProjectAuto(const std::string& filePath,
+                                             HistoryManager& outHistory);
 };
 
 } // namespace pds::history

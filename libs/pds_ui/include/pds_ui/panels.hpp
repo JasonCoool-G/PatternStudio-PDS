@@ -5,6 +5,7 @@
 #include "pds_history/history_manager.hpp"
 #include "pds_tools/tool_manager.hpp"
 #include "pds_tools/tool_ids.hpp"
+#include <QDialog>
 #include <QHash>
 #include <QWidget>
 #include <vector>
@@ -48,6 +49,7 @@ signals:
     void pieceSelected(pds::geo::EntityId pieceId);
     void internalSelected(pds::geo::EntityId pieceId, pds::geo::EntityId internalId);
     void fabricColorChangeRequested(const std::string& fabricType);
+    void focusPieceRequested(pds::geo::EntityId pieceId);
     void collapsedChanged(bool collapsed);
 
 protected:
@@ -55,6 +57,17 @@ protected:
 
 private:
     void populateTree();
+    void showTreeContextMenu(const QPoint& pos);
+    void editPiecePropertiesDialog(pds::geo::EntityId pieceId);
+    void renamePiecePrompt(pds::geo::EntityId pieceId);
+    void duplicatePieceById(pds::geo::EntityId pieceId);
+    void deletePieceById(pds::geo::EntityId pieceId);
+    void setPieceVisibility(pds::geo::EntityId pieceId, bool visible);
+    void setPieceLocked(pds::geo::EntityId pieceId, bool locked);
+    void isolatePiece(pds::geo::EntityId pieceId);
+    void setFabricVisibility(const std::string& fabricType, bool visible);
+    void setAllPiecesVisibility(bool visible);
+    void renameStylePrompt();
     void loadSelectedPieceProps();
     void applySelectedPieceProps();
     void updateColorSwatchBtn();
@@ -174,19 +187,51 @@ public:
     void setSelectionCount(size_t count);
     void setFrameMs(double ms);
     void setCutLinePrimaryMode(bool cutPrimary);
+    void setSpaceState(bool viewingHidden, size_t visibleCount, size_t hiddenCount);
 
 signals:
     void filterChanged();
     void seamModeToggleRequested();
+    void spaceSwapRequested();
+    void spaceManagerRequested();
 
 private:
     pds::tools::ToolManager& tools_;
     std::vector<std::pair<pds::geo::FilterFlag, QToolButton*>> filterButtons_;
+    QToolButton* spaceSwapBtn_ = nullptr;
+    QToolButton* spaceMgrBtn_ = nullptr;
     QLabel* hintLabel_ = nullptr;
     QLabel* selBadge_ = nullptr;
     QLabel* coordsLabel_ = nullptr;
     QLabel* frameBadge_ = nullptr;
     QToolButton* seamModeBadge_ = nullptr;
+};
+
+class PDS_UI_API SpaceManagerDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit SpaceManagerDialog(pds::history::HistoryManager& history,
+                                pds::tools::ToolManager& tools,
+                                QWidget* parent = nullptr);
+    void refreshLists();
+
+signals:
+    void documentModified();
+    void spaceSwitchRequested(bool hiddenSpace);
+    void focusPieceRequested(pds::geo::EntityId pieceId);
+
+private:
+    void moveSelected(bool toHidden);
+    void setAllVisibility(bool visible);
+
+    pds::history::HistoryManager& history_;
+    pds::tools::ToolManager& tools_;
+    QPushButton* viewVisBtn_ = nullptr;
+    QPushButton* viewHidBtn_ = nullptr;
+    QLabel* visHeader_ = nullptr;
+    QLabel* hidHeader_ = nullptr;
+    QListWidget* visList_ = nullptr;
+    QListWidget* hidList_ = nullptr;
 };
 
 } // namespace pds::ui

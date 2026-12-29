@@ -488,6 +488,72 @@ void testAutosaveRecovery() {
     CHECK(!guard.hasRecoveryFile());
 }
 
+void testPdsCompatRoundTripAndProprietaryDetection() {
+    QTemporaryDir tmpDir;
+    CHECK(tmpDir.isValid());
+
+    PatternDocument doc = makeSampleDoc();
+    EntityId p1Id = doc.pieces[0].id;
+    doc.fabricColors["主布"] = "#4DA6FF";
+
+    HistoryManager hm;
+    hm.reset(doc, "初始");
+    CHECK(hm.executeMutation("move", "平移裁片", {p1Id}, [&](PatternDocument& d) {
+        findP(d, p1Id)->transform.translation.x += 25.0;
+        return true;
+    }));
+
+    // 1. Save as .pds container and load via loadProjectAuto
+    const std::string pdsPath = tmpDir.filePath("sample.pds").toStdString();
+    std::string err;
+    CHECK(ProjectSerializer::saveProject(pdsPath, hm, "{\"mode\":\"pds\"}", &err));
+
+    HistoryManager loadedPds;
+    ProjectLoadResult r1 = ProjectSerializer::loadProjectAuto(pdsPath, loadedPds);
+    CHECK(r1.ok);
+    CHECK(!r1.isUnsupportedBinary);
+    CHECK(r1.detectedFormat == "pdsx");
+    CHECK(r1.nestingConfigJson == "{\"mode\":\"pds\"}");
+    CHECK(loadedPds.document().pieces.size() == doc.pieces.size());
+    CHECK(loadedPds.document().fabricColors.at("主布") == "#4DA6FF");
+    CHECK(loadedPds.cursor() == hm.cursor());
+
+    // 2. Plain UTF-8 JSON inside .pds
+    const std::string jsonPath = tmpDir.filePath("plain_json.pds").toStdString();
+    {
+        const std::string jsonStr = hm.exportStateJson("{\"mode\":\"json\"}");
+        QFile f(QString::fromStdString(jsonPath));
+        CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(jsonStr.data(), static_cast<qint64>(jsonStr.size()));
+        f.close();
+    }
+    HistoryManager loadedJson;
+    ProjectLoadResult r2 = ProjectSerializer::loadProjectAuto(jsonPath, loadedJson);
+    CHECK(r2.ok);
+    CHECK(!r2.isUnsupportedBinary);
+    CHECK(r2.detectedFormat == "json");
+    CHECK(loadedJson.document().pieces.size() == doc.pieces.size());
+    CHECK(loadedJson.cursor() == hm.cursor());
+
+    // 3. Proprietary Optitex-like binary .pds rejected cleanly without touching outHistory
+    const std::string binPath = tmpDir.filePath("optitex_bin.pds").toStdString();
+    {
+        QByteArray bin;
+        bin.append("\x01\x02\x00\x00OPTITEX_BINARY_PDS\xFF\xFE\x00\x11", 26);
+        QFile f(QString::fromStdString(binPath));
+        CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(bin);
+        f.close();
+    }
+    HistoryManager untouched;
+    untouched.reset(doc, "保留原始状态");
+    ProjectLoadResult r3 = ProjectSerializer::loadProjectAuto(binPath, untouched);
+    CHECK(!r3.ok);
+    CHECK(r3.isUnsupportedBinary);
+    CHECK(untouched.document().pieces.size() == doc.pieces.size());
+    CHECK(untouched.cursor() == 0);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -501,6 +567,7 @@ int main(int argc, char** argv) {
     testPdsxRoundTripAndCorruptRejection();
     testFabricColorsAndInternalSeamPersistence();
     testAutosaveRecovery();
+    testPdsCompatRoundTripAndProprietaryDetection();
 
     if (g_failed == 0) {
         std::cout << "[PASS] test_history: all checks passed!" << std::endl;

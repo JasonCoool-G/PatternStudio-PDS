@@ -35,6 +35,10 @@ public:
     bool openProject(const QString& filePath);
     void openNestingDialog();
     void openWalkOptionsDialog();
+    void openNotchSettingsDialog();
+    void openLineStyleSettingsDialog();
+    void openSpaceManagerDialog();
+    void setViewingHiddenSpace(bool hidden);
     void openFabricColorDialog();
     void openNoviceGuide(int chapter = 0);
     void openOnboardingTour();
@@ -82,6 +86,10 @@ private:
     void connectSignals();
     void refreshAllViews(bool fitView = false);
     void updateWindowTitle();
+    void loadNotchDefaults();
+    void saveNotchDefaults();
+    void loadLineStyleSettings();
+    void saveLineStyleSettings();
     void updateDrawerRailChecks();
     void checkCrashRecovery();
     void onQuickImportDxf();
@@ -110,6 +118,7 @@ private:
     LeftToolboxBar* leftToolbox_ = nullptr;
     mutable ToolboxAccordionWidget* toolboxAccordion_ = nullptr;
     WalkOptionsDialog* walkDlg_ = nullptr;
+    QDialog* spaceDlg_ = nullptr;
     CadCanvasWidget* canvas_ = nullptr;
     PieceListPanel* piecePanel_ = nullptr;
     QWidget* rightDrawerRail_ = nullptr;

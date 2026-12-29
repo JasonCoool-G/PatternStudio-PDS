@@ -1,5 +1,6 @@
 # Build artifacts & compiled outputs
 build/
+build_macos/
 dist/
 out/
 .vs/

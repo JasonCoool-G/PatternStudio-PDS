@@ -7,6 +7,8 @@
 #include "pds_ui/macos_liquid_glass.hpp"
 #include "pds_ui/move_point_dialog.hpp"
 #include "pds_ui/nesting_dialog.hpp"
+#include "pds_ui/notch_dialog.hpp"
+#include "pds_ui/line_style_dialog.hpp"
 #include "pds_ui/panels.hpp"
 #include "pds_ui/ui_animations.hpp"
 #include "pds_ui/walk_options_dialog.hpp"
@@ -44,6 +46,7 @@
 #include <QPainter>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QSettings>
 #include <QShortcut>
 #include <QShowEvent>
 #include <QStatusBar>
@@ -80,9 +83,8 @@ MainWindow::MainWindow(QWidget* parent)
       autosave_(),
       tools_(history_) {
 #ifdef Q_OS_MACOS
-    // Keep native macOS traffic lights, rounded window corners, and Liquid Glass shadow
+    // Keep native macOS traffic lights, rounded window corners, and opaque dark/light backing
     setWindowFlags(Qt::Window | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
-    setAttribute(Qt::WA_TranslucentBackground, true);
 #else
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint);
 #endif
@@ -99,6 +101,8 @@ MainWindow::MainWindow(QWidget* parent)
             this, [this](const QString&) { openNoviceGuide(0); });
 
     buildLayout();
+    loadNotchDefaults();
+    loadLineStyleSettings();
     connectSignals();
 
     // Start with empty clean doc ready for user or CLI flags
@@ -245,6 +249,7 @@ void MainWindow::buildLayout() {
     // Slim Right Drawer Rail (28px): 属性 / 历史 toggle buttons
     rightDrawerRail_ = new QWidget(central);
     rightDrawerRail_->setObjectName("RightDrawerRail");
+    rightDrawerRail_->setAttribute(Qt::WA_StyledBackground, true);
     rightDrawerRail_->setFixedWidth(28);
     auto* railLay = new QVBoxLayout(rightDrawerRail_);
     railLay->setContentsMargins(0, 8, 0, 8);
@@ -469,6 +474,37 @@ void MainWindow::connectSignals() {
         tools_.clearPendingMoveConfirm();
         refreshAllViews(false);
     });
+    connect(canvas_, &CadCanvasWidget::notchConfirmRequested, this, [this]() {
+        const auto pn = tools_.pendingNotchConfirm();
+        if (!pn.active || tools_.skipNotchDialog) return;
+        AddNotchDialog dlg(pn, this);
+        if (dlg.exec() == QDialog::Accepted) {
+            if (dlg.skipFutureDialogs()) {
+                tools_.skipNotchDialog = true;
+                saveNotchDefaults();
+            }
+            if (dlg.saveAsDefault()) {
+                tools_.defaultNotchType = dlg.notchType();
+                tools_.defaultNotchWidthMm = dlg.widthMm();
+                tools_.defaultNotchDepthMm = dlg.depthMm();
+                tools_.defaultNotchInsertPoint = pn.isOnExistingPoint ? tools_.defaultNotchInsertPoint : dlg.insertPointFirst();
+                saveNotchDefaults();
+            }
+            tools_.adjustLastNotchPlacement(dlg.distFromPrevMm(),
+                                            dlg.insertPointFirst(),
+                                            dlg.notchType(),
+                                            dlg.depthMm(),
+                                            dlg.widthMm());
+            autosave_.notifyStep(history_);
+        } else {
+            tools_.cancelLastNotchPlacement();
+        }
+        tools_.clearPendingNotchConfirm();
+        refreshAllViews(false);
+    });
+    connect(rightPanel_, &InspectorHistoryPanel::toolParamsChanged, this, [this]() {
+        saveNotchDefaults();
+    });
     connect(canvas_, &CadCanvasWidget::selectionChanged, this, [this]() {
         piecePanel_->syncSelectionFromTools();
         rightPanel_->refresh();
@@ -482,6 +518,14 @@ void MainWindow::connectSignals() {
     connect(piecePanel_, &PieceListPanel::documentModified, this, [this]() {
         autosave_.notifyStep(history_);
         refreshAllViews(false);
+    });
+    connect(piecePanel_, &PieceListPanel::focusPieceRequested, this, [this](pds::geo::EntityId pid) {
+        const auto* pc = history_.document().findPiece(pid);
+        if (!pc) return;
+        if (pc->visible == tools_.viewingHiddenSpace()) {
+            setViewingHiddenSpace(!pc->visible);
+        }
+        canvas_->focusPiece(pid);
     });
     connect(piecePanel_, &PieceListPanel::pieceSelected, this, [this](pds::geo::EntityId) {
         rightPanel_->refresh();
@@ -520,6 +564,12 @@ void MainWindow::connectSignals() {
     });
     connect(statusBar_, &FilterStatusBar::seamModeToggleRequested, this, [this]() {
         onActionTriggered("toggle_sew_cut_f5");
+    });
+    connect(statusBar_, &FilterStatusBar::spaceSwapRequested, this, [this]() {
+        setViewingHiddenSpace(!tools_.viewingHiddenSpace());
+    });
+    connect(statusBar_, &FilterStatusBar::spaceManagerRequested, this, [this]() {
+        openSpaceManagerDialog();
     });
 
     // Global shortcuts
@@ -848,6 +898,28 @@ void MainWindow::onActionTriggered(const QString& actionId) {
         }
     } else if (actionId == "fabric_color_mgr") {
         openFabricColorDialog();
+    } else if (actionId == "notch_settings") {
+        openNotchSettingsDialog();
+    } else if (actionId == "line_style_settings") {
+        openLineStyleSettingsDialog();
+    } else if (actionId == "hide_selected_pieces" || actionId == "show_selected_pieces") {
+        const bool toVisible = (actionId == "show_selected_pieces");
+        std::vector<pds::geo::EntityId> ids(tools_.selection().pieceIds.begin(), tools_.selection().pieceIds.end());
+        if (!ids.empty() && history_.executeMutation("piece_vis_batch",
+                toVisible ? "移回显示空间" : "移入隐藏空间", ids,
+                [ids, toVisible](pds::geo::PatternDocument& d) {
+                    bool changed = false;
+                    for (auto id : ids) {
+                        if (auto* p = d.findPiece(id)) {
+                            if (p->visible != toVisible) { p->visible = toVisible; changed = true; }
+                        }
+                    }
+                    return changed;
+                })) {
+            tools_.selection().clear();
+            autosave_.notifyStep(history_);
+            refreshAllViews(false);
+        }
     } else if (actionId == "toggle_internal_seam_f5") {
         if (tools_.toggleInternalSeamModeOnSelection()) {
             autosave_.notifyStep(history_);
@@ -871,6 +943,107 @@ void MainWindow::setDarkTheme(bool dark) {
     if (piecePanel_) piecePanel_->setDarkTheme(dark);
     if (catiaBars_) catiaBars_->setDarkTheme(dark);
     refreshAllViews(false);
+}
+
+void MainWindow::loadNotchDefaults() {
+    QSettings settings(QStringLiteral("PatternStudio"), QStringLiteral("PatternStudio"));
+    const int typeVal = settings.value(QStringLiteral("notch/defaultType"),
+                                       static_cast<int>(tools_.defaultNotchType)).toInt();
+    if (typeVal >= static_cast<int>(pds::geo::NotchType::Slit) &&
+        typeVal <= static_cast<int>(pds::geo::NotchType::LNotch)) {
+        tools_.defaultNotchType = static_cast<pds::geo::NotchType>(typeVal);
+    }
+    tools_.defaultNotchWidthMm = std::clamp(
+        settings.value(QStringLiteral("notch/defaultWidthMm"), tools_.defaultNotchWidthMm).toDouble(), 0.5, 30.0);
+    tools_.defaultNotchDepthMm = std::clamp(
+        settings.value(QStringLiteral("notch/defaultDepthMm"), tools_.defaultNotchDepthMm).toDouble(), 0.5, 30.0);
+    tools_.defaultNotchInsertPoint = settings.value(QStringLiteral("notch/insertPointFirst"),
+                                                    tools_.defaultNotchInsertPoint).toBool();
+    tools_.skipNotchDialog = settings.value(QStringLiteral("notch/skipConfirmDialog"),
+                                            tools_.skipNotchDialog).toBool();
+}
+
+void MainWindow::saveNotchDefaults() {
+    QSettings settings(QStringLiteral("PatternStudio"), QStringLiteral("PatternStudio"));
+    settings.setValue(QStringLiteral("notch/defaultType"), static_cast<int>(tools_.defaultNotchType));
+    settings.setValue(QStringLiteral("notch/defaultWidthMm"), tools_.defaultNotchWidthMm);
+    settings.setValue(QStringLiteral("notch/defaultDepthMm"), tools_.defaultNotchDepthMm);
+    settings.setValue(QStringLiteral("notch/insertPointFirst"), tools_.defaultNotchInsertPoint);
+    settings.setValue(QStringLiteral("notch/skipConfirmDialog"), tools_.skipNotchDialog);
+    settings.sync();
+}
+
+void MainWindow::openNotchSettingsDialog() {
+    NotchSettingsDialog dlg(tools_.defaultNotchType,
+                            tools_.defaultNotchWidthMm,
+                            tools_.defaultNotchDepthMm,
+                            tools_.defaultNotchInsertPoint,
+                            !tools_.skipNotchDialog,
+                            this);
+    if (dlg.exec() == QDialog::Accepted) {
+        tools_.defaultNotchType = dlg.notchType();
+        tools_.defaultNotchWidthMm = dlg.widthMm();
+        tools_.defaultNotchDepthMm = dlg.depthMm();
+        tools_.defaultNotchInsertPoint = dlg.insertPointFirst();
+        tools_.skipNotchDialog = !dlg.showConfirmDialog();
+        saveNotchDefaults();
+        refreshAllViews(false);
+        statusBar_->setToolHint(QStringLiteral("已更新默认剪口设置（W %1 × D %2 mm）。")
+                                    .arg(tools_.defaultNotchWidthMm, 0, 'f', 1)
+                                    .arg(tools_.defaultNotchDepthMm, 0, 'f', 1));
+    }
+}
+
+void MainWindow::loadLineStyleSettings() {
+    if (!canvas_) return;
+    CadLineStyleConfig cfg = CadLineStyleConfig::autoCadFine();
+    cfg.loadFromSettings();
+    canvas_->setLineStyleConfig(cfg);
+}
+
+void MainWindow::saveLineStyleSettings() {
+    if (!canvas_) return;
+    canvas_->lineStyleConfig().saveToSettings();
+}
+
+void MainWindow::openLineStyleSettingsDialog() {
+    if (!canvas_) return;
+    LineStyleSettingsDialog dlg(canvas_->lineStyleConfig(), darkTheme_, this);
+    if (dlg.exec() == QDialog::Accepted) {
+        canvas_->setLineStyleConfig(dlg.config());
+        saveLineStyleSettings();
+        statusBar_->setToolHint(QStringLiteral("已更新工作区线型与线宽（主线 %1 px · 缝边 %2 px · 虚线密度 %3x）。")
+                                    .arg(dlg.config().primaryOutline.widthPx, 0, 'f', 2)
+                                    .arg(dlg.config().seamLine.widthPx, 0, 'f', 2)
+                                    .arg(dlg.config().dashScale, 0, 'f', 2));
+    }
+}
+
+void MainWindow::setViewingHiddenSpace(bool hidden) {
+    tools_.setViewingHiddenSpace(hidden);
+    refreshAllViews(true);
+    statusBar_->setToolHint(QString::fromStdString(tools_.preview().statusMessage));
+}
+
+void MainWindow::openSpaceManagerDialog() {
+    if (!spaceDlg_) {
+        auto* dlg = new SpaceManagerDialog(history_, tools_, this);
+        connect(dlg, &SpaceManagerDialog::documentModified, this, [this]() {
+            autosave_.notifyStep(history_);
+            refreshAllViews(false);
+        });
+        connect(dlg, &SpaceManagerDialog::spaceSwitchRequested, this, [this](bool hidden) {
+            setViewingHiddenSpace(hidden);
+        });
+        connect(dlg, &SpaceManagerDialog::focusPieceRequested, this, [this](pds::geo::EntityId pid) {
+            canvas_->focusPiece(pid);
+        });
+        spaceDlg_ = dlg;
+    }
+    static_cast<SpaceManagerDialog*>(spaceDlg_)->refreshLists();
+    spaceDlg_->show();
+    spaceDlg_->raise();
+    spaceDlg_->activateWindow();
 }
 
 void MainWindow::openFabricColorDialog() {
@@ -955,6 +1128,14 @@ void MainWindow::refreshAllViews(bool fitView) {
         history_.document().pieces.begin(), history_.document().pieces.end(),
         [](const pds::geo::Piece& pc) { return pc.visible && pc.isCutLinePrimary; });
     statusBar_->setCutLinePrimaryMode(anyCutPrimary);
+    size_t visCount = 0, hidCount = 0;
+    for (const auto& pc : history_.document().pieces) {
+        if (pc.visible) ++visCount; else ++hidCount;
+    }
+    statusBar_->setSpaceState(tools_.viewingHiddenSpace(), visCount, hidCount);
+    if (spaceDlg_ && spaceDlg_->isVisible()) {
+        static_cast<SpaceManagerDialog*>(spaceDlg_)->refreshLists();
+    }
     if (walkDlg_ && walkDlg_->isVisible()) walkDlg_->refreshFromTools();
     if (fitView) canvas_->fitAll();
     updateWindowTitle();
@@ -964,7 +1145,7 @@ void MainWindow::updateWindowTitle() {
     const QString dirty = history_.isDirty() ? QStringLiteral(" *") : QString();
     const QString style = QString::fromStdString(history_.document().styleName);
     const QString file = currentFilePath_.isEmpty() ? QString() : QString(" [%1]").arg(QFileInfo(currentFilePath_).fileName());
-    const QString fullTitle = QStringLiteral("PatternStudio PDS — %1%2%3").arg(style, file, dirty);
+    const QString fullTitle = QStringLiteral("PatternStudio — %1%2%3").arg(style, file, dirty);
     setWindowTitle(fullTitle);
     if (ribbon_) {
         ribbon_->setDocumentTitle(QStringLiteral("%1%2%3").arg(style, file, dirty));
@@ -1023,8 +1204,17 @@ bool MainWindow::importDxfSync(const QString& filePath, QString* outError) {
 }
 
 bool MainWindow::saveProject(const QString& filePath) {
+    const QString ext = QFileInfo(filePath).suffix().toLower();
     std::string err;
-    if (!pds::history::ProjectSerializer::savePdsx(filePath.toStdString(), history_, "", &err)) {
+    if (ext == "dxf") {
+        if (!DxfExporter::exportDocument(filePath.toStdString(), history_.document(), pds::io::DxfExportFormat::Aama, &err)) {
+            QMessageBox::warning(this, QStringLiteral("导出 DXF 失败"), QString::fromStdString(err));
+            return false;
+        }
+        statusBar_->setToolHint(QStringLiteral("已另存为 AAMA DXF：%1").arg(QFileInfo(filePath).fileName()));
+        return true;
+    }
+    if (!pds::history::ProjectSerializer::saveProject(filePath.toStdString(), history_, "", &err)) {
         QMessageBox::warning(this, QStringLiteral("保存失败"), QString::fromStdString(err));
         return false;
     }
@@ -1032,19 +1222,68 @@ bool MainWindow::saveProject(const QString& filePath) {
     history_.clearDirty();
     autosave_.clearRecovery();
     updateWindowTitle();
+    statusBar_->setToolHint(QStringLiteral("已保存：%1").arg(QFileInfo(filePath).fileName()));
     return true;
 }
 
 bool MainWindow::openProject(const QString& filePath) {
-    auto res = pds::history::ProjectSerializer::loadPdsx(filePath.toStdString(), history_);
-    if (!res.ok) {
-        QMessageBox::warning(this, QStringLiteral("打开失败"), QString::fromStdString(res.error));
+    const QFileInfo fi(filePath);
+    const QString ext = fi.suffix().toLower();
+    if (ext == "dxf") {
+        QString err;
+        if (!importDxfSync(filePath, &err)) {
+            QMessageBox::warning(this, QStringLiteral("DXF 打开失败"), err);
+            return false;
+        }
+        statusBar_->setToolHint(QStringLiteral("已打开 DXF：%1（%2 片）")
+                                    .arg(fi.fileName())
+                                    .arg(history_.document().pieces.size()));
+        return true;
+    }
+
+    auto res = pds::history::ProjectSerializer::loadProjectAuto(filePath.toStdString(), history_);
+    if (res.ok) {
+        currentFilePath_ = filePath;
+        tools_.selection().clear();
+        refreshAllViews(true);
+        statusBar_->setToolHint(QStringLiteral("已打开工程：%1").arg(fi.fileName()));
+        return true;
+    }
+
+    if (ext == "pds") {
+        // Fallback: check if the .pds file holds plain-text DXF geometry (up to 64 MB)
+        QFile f(filePath);
+        if (f.size() > 0 && f.size() <= 64LL * 1024 * 1024 && f.open(QIODevice::ReadOnly)) {
+            const QByteArray raw = f.readAll();
+            f.close();
+            if (raw.contains("SECTION") && raw.contains("ENTITIES") && raw.contains("EOF")) {
+                auto dxfRes = DxfImporter::importString(raw.toStdString(), fi.completeBaseName().toStdString());
+                if (dxfRes.ok) {
+                    history_.reset(dxfRes.doc, "打开 .pds 样板");
+                    currentFilePath_ = filePath;
+                    tools_.selection().clear();
+                    refreshAllViews(true);
+                    statusBar_->setToolHint(QStringLiteral("已兼容打开 .pds（DXF 几何数据）：%1（%2 片）")
+                                                .arg(fi.fileName())
+                                                .arg(dxfRes.doc.pieces.size()));
+                    return true;
+                }
+            }
+        }
+        QMessageBox::warning(
+            this,
+            QStringLiteral("无法直接解析专有 .pds 文件"),
+            QStringLiteral("该文件「%1」可能是 Optitex 原生专有/加密二进制 .pds 格式，目前尚无公开规范可直接解析。\n\n"
+                           "推荐互通流程：\n"
+                           "1. 在 Optitex 中将样板导出为 AAMA/ASTM DXF（.dxf）；\n"
+                           "2. 在 PatternStudio 中直接打开/导入该 .dxf 文件；\n"
+                           "3. 编辑完成后可另存为 .pds / .pdsx，或导出 AAMA DXF 回传至 Optitex。")
+                .arg(fi.fileName()));
         return false;
     }
-    currentFilePath_ = filePath;
-    tools_.selection().clear();
-    refreshAllViews(true);
-    return true;
+
+    QMessageBox::warning(this, QStringLiteral("打开失败"), QString::fromStdString(res.error));
+    return false;
 }
 
 void MainWindow::onQuickImportDxf() {
@@ -1053,16 +1292,32 @@ void MainWindow::onQuickImportDxf() {
 }
 
 void MainWindow::onQuickOpenProject() {
-    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("打开 PatternStudio 工程"), QString(), QStringLiteral("PDS 工程 (*.pdsx);;所有文件 (*.*)"));
+    const QString path = QFileDialog::getOpenFileName(
+        this,
+        QStringLiteral("打开 PatternStudio 工程 / 样板"),
+        QString(),
+        QStringLiteral("样板与工程文件 (*.pds *.pdsx *.dxf);;PDS 样板工程 (*.pds);;PatternStudio 工程 (*.pdsx);;DXF 图纸 (*.dxf);;所有文件 (*.*)"));
     if (!path.isEmpty()) openProject(path);
 }
 
 void MainWindow::onQuickSaveProject(bool saveAs) {
     QString path = currentFilePath_;
     if (saveAs || path.isEmpty()) {
-        path = QFileDialog::getSaveFileName(this, QStringLiteral("保存 PatternStudio 工程"),
-                                            QString::fromStdString(history_.document().styleName) + ".pdsx",
-                                            QStringLiteral("PDS 工程 (*.pdsx)"));
+        const QString defaultName = !currentFilePath_.isEmpty()
+            ? currentFilePath_
+            : (QString::fromStdString(history_.document().styleName) + ".pds");
+        QString selectedFilter;
+        path = QFileDialog::getSaveFileName(
+            this,
+            saveAs ? QStringLiteral("另存为") : QStringLiteral("保存工程"),
+            defaultName,
+            QStringLiteral("PDS 样板工程 (*.pds);;PatternStudio 工程 (*.pdsx);;AAMA DXF 互通文件 (*.dxf)"),
+            &selectedFilter);
+        if (!path.isEmpty() && QFileInfo(path).suffix().isEmpty()) {
+            if (selectedFilter.contains("*.pdsx")) path += ".pdsx";
+            else if (selectedFilter.contains("*.dxf")) path += ".dxf";
+            else path += ".pds";
+        }
     }
     if (!path.isEmpty()) saveProject(path);
 }

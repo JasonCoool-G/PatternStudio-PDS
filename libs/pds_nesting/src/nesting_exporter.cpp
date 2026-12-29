@@ -58,71 +58,16 @@ void addNotchPolylines(const Piece& src,
                        const pds::geo::Notch& notch,
                        const pds::geo::Transform2D& tf,
                        pds::io::ExportSheet& sheet) {
-    Vec2 inward;
-    pds::geo::notchAnchorLocal(src, notch, &inward);
-    Vec2 tipBase = pds::geo::projectNotchToSeam(src, notch);
-    if (inward.lengthSq() < 1e-12) inward = {0.0, 1.0};
-    Vec2 tangent{-inward.y, inward.x};
-    double depth = std::max(1.0, notch.depthMm);
-    double halfW = std::max(0.5, notch.widthMm * 0.5);
-
-    auto makeItem = [&]() {
+    auto localPolys = pds::geo::notchLocalPolylines(src, notch, true);
+    for (const auto& lp : localPolys) {
+        if (lp.size() < 2) continue;
         pds::io::ExportPolylineItem item;
         item.closed = false;
         item.layer = "4";
         item.penNumber = 2;
-        return item;
-    };
-
-    switch (notch.type) {
-        case NotchType::VNotch: {
-            auto item = makeItem();
-            item.points = {
-                tf.apply(tipBase + tangent * halfW),
-                tf.apply(tipBase + inward * depth),
-                tf.apply(tipBase - tangent * halfW)
-            };
-            sheet.polylines.push_back(std::move(item));
-            break;
-        }
-        case NotchType::TNotch: {
-            auto stem = makeItem();
-            stem.points = {
-                tf.apply(tipBase),
-                tf.apply(tipBase + inward * depth)
-            };
-            sheet.polylines.push_back(std::move(stem));
-
-            auto bar = makeItem();
-            Vec2 endPt = tipBase + inward * depth;
-            bar.points = {
-                tf.apply(endPt - tangent * halfW),
-                tf.apply(endPt + tangent * halfW)
-            };
-            sheet.polylines.push_back(std::move(bar));
-            break;
-        }
-        case NotchType::Castle: {
-            auto item = makeItem();
-            item.points = {
-                tf.apply(tipBase - tangent * halfW),
-                tf.apply(tipBase - tangent * halfW + inward * depth),
-                tf.apply(tipBase + tangent * halfW + inward * depth),
-                tf.apply(tipBase + tangent * halfW)
-            };
-            sheet.polylines.push_back(std::move(item));
-            break;
-        }
-        case NotchType::Slit:
-        default: {
-            auto item = makeItem();
-            item.points = {
-                tf.apply(tipBase),
-                tf.apply(tipBase + inward * depth)
-            };
-            sheet.polylines.push_back(std::move(item));
-            break;
-        }
+        item.points.reserve(lp.size());
+        for (const auto& pt : lp) item.points.push_back(tf.apply(pt));
+        sheet.polylines.push_back(std::move(item));
     }
 }
 

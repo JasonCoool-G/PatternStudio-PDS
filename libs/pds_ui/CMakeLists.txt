@@ -8,6 +8,8 @@ add_library(pds_ui SHARED
     include/pds_ui/left_toolbox.hpp
     include/pds_ui/walk_options_dialog.hpp
     include/pds_ui/move_point_dialog.hpp
+    include/pds_ui/notch_dialog.hpp
+    include/pds_ui/line_style_dialog.hpp
     include/pds_ui/panels.hpp
     include/pds_ui/nesting_dialog.hpp
     include/pds_ui/main_window.hpp
@@ -19,6 +21,8 @@ add_library(pds_ui SHARED
     src/left_toolbox.cpp
     src/walk_options_dialog.cpp
     src/move_point_dialog.cpp
+    src/notch_dialog.cpp
+    src/line_style_dialog.cpp
     src/panels.cpp
     src/nesting_dialog.cpp
     src/main_window.cpp

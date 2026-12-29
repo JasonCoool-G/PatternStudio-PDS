@@ -14,7 +14,7 @@ std::vector<Vec2> computeSeamOutline(const Piece& piece) {
     for (const auto& cp : bd) {
         if (cp.seamAllowance > 1e-4) { anySeam = true; break; }
     }
-    if (!anySeam) return rawBoundaryPoints(piece);
+    if (!anySeam) return tessellateBoundary(bd, true, 0.25);
 
     // Determine winding so outward normal points outside the polygon
     double sArea = polygonSignedArea(rawBoundaryPoints(piece));
@@ -48,15 +48,9 @@ std::vector<Vec2> computeSeamOutline(const Piece& piece) {
                 segs.push_back({pA.pos + nr * w, pB.pos + nr * w, nr, w, pA.cornerType});
             }
         } else {
-            Vec2 prev = pA.isCurve ? bd[(i + n - 1) % n].pos : pA.pos;
-            Vec2 next = pB.isCurve ? bd[(i + 2) % n].pos : pB.pos;
-            Vec2 c1 = pA.isCurve ? (pA.pos + (pB.pos - prev) * (1.0 / 6.0)) : (pA.pos + (pB.pos - pA.pos) * (1.0 / 3.0));
-            Vec2 c2 = pB.isCurve ? (pB.pos - (next - pA.pos) * (1.0 / 6.0)) : (pB.pos - (pB.pos - pA.pos) * (1.0 / 3.0));
-            double segLen = (pB.pos - pA.pos).length();
-            double maxH = segLen * 0.45;
-            if ((c1 - pA.pos).length() > maxH && segLen > 1e-6) c1 = pA.pos + (c1 - pA.pos).normalized() * maxH;
-            if ((c2 - pB.pos).length() > maxH && segLen > 1e-6) c2 = pB.pos + (c2 - pB.pos).normalized() * maxH;
-            auto sampled = sampleCubicBezier(pA.pos, c1, c2, pB.pos, 0.8);
+            Vec2 c1, c2;
+            computeSegmentBezier(bd, i, true, c1, c2);
+            auto sampled = sampleCubicBezier(pA.pos, c1, c2, pB.pos, 0.15);
             for (size_t k = 0; k + 1 < sampled.size(); ++k) {
                 if ((sampled[k + 1] - sampled[k]).length() > 1e-6) {
                     Vec2 nr = offsetNormal(sampled[k], sampled[k + 1]);
@@ -86,6 +80,8 @@ std::vector<Vec2> computeSeamOutline(const Piece& piece) {
         } else if (!piece.isCutLinePrimary && sCurr.cornerAtStart == CornerType::Step && std::fabs(sPrev.w - sCurr.w) > 0.2) {
             out.push_back(sPrev.b);
             out.push_back(sCurr.a);
+        } else if (std::fabs(sPrev.w - sCurr.w) < 1e-4 && std::fabs(sPrev.nrm.cross(sCurr.nrm)) < 1e-4) {
+            out.push_back((sPrev.b + sCurr.a) * 0.5);
         } else if (inter.hit) {
             Vec2 midBase = (sPrev.b - sPrev.nrm * sPrev.w + sCurr.a - sCurr.nrm * sCurr.w) * 0.5;
             if ((inter.point - midBase).length() <= miterLimit) {

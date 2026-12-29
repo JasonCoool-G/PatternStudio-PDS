@@ -207,7 +207,81 @@ ProjectLoadResult ProjectSerializer::loadPdsx(const std::string& filePath,
 
     outHistory = std::move(tempHistory);
     res.ok = true;
+    res.detectedFormat = "pdsx";
     res.nestingConfigJson = std::move(nestingCfg);
+    return res;
+}
+
+bool ProjectSerializer::saveProject(const std::string& filePath,
+                                    const HistoryManager& history,
+                                    const std::string& nestingConfigJson,
+                                    std::string* outError) {
+    return savePdsx(filePath, history, nestingConfigJson, outError);
+}
+
+ProjectLoadResult ProjectSerializer::loadProjectAuto(const std::string& filePath,
+                                                     HistoryManager& outHistory) {
+    ProjectLoadResult res;
+    if (filePath.empty()) {
+        res.error = "Empty file path";
+        return res;
+    }
+
+    QFile f(QString::fromStdString(filePath));
+    if (!f.exists()) {
+        res.error = "File does not exist";
+        return res;
+    }
+    if (!f.open(QIODevice::ReadOnly)) {
+        res.error = std::string("Cannot open file: ") + f.errorString().toStdString();
+        return res;
+    }
+
+    const QByteArray bytes = f.readAll();
+    f.close();
+
+    if (bytes.isEmpty()) {
+        res.error = "File is empty";
+        return res;
+    }
+
+    // 1. PatternStudio compressed container ("PDSX0001") stored as .pds or .pdsx
+    if (bytes.size() >= 8 && std::memcmp(bytes.constData(), kMagic, 8) == 0) {
+        return loadPdsx(filePath, outHistory);
+    }
+
+    // 2. Plain UTF-8 JSON state (skip optional UTF-8 BOM + leading whitespace)
+    qsizetype offset = 0;
+    if (bytes.size() >= 3 &&
+        static_cast<uint8_t>(bytes[0]) == 0xEF &&
+        static_cast<uint8_t>(bytes[1]) == 0xBB &&
+        static_cast<uint8_t>(bytes[2]) == 0xBF) {
+        offset = 3;
+    }
+    while (offset < bytes.size()) {
+        const char ch = bytes[offset];
+        if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') ++offset;
+        else break;
+    }
+
+    if (offset < bytes.size() && bytes[offset] == '{') {
+        HistoryManager tempHistory;
+        std::string nestingCfg;
+        std::string parseErr;
+        if (tempHistory.importStateJson(bytes.mid(offset).toStdString(), &nestingCfg, &parseErr)) {
+            outHistory = std::move(tempHistory);
+            res.ok = true;
+            res.detectedFormat = "json";
+            res.nestingConfigJson = std::move(nestingCfg);
+            return res;
+        }
+        res.error = parseErr.empty() ? "Invalid JSON project content" : parseErr;
+        return res;
+    }
+
+    // 3. Unrecognized binary (e.g. proprietary Optitex .pds)
+    res.isUnsupportedBinary = true;
+    res.error = "Unsupported binary .pds format (likely proprietary Optitex binary)";
     return res;
 }
 

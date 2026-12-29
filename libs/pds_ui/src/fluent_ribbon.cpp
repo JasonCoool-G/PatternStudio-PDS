@@ -19,6 +19,7 @@ using pds::tools::ToolId;
 
 FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
     setObjectName("FluentRibbon");
+    setAttribute(Qt::WA_StyledBackground, true);
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
@@ -28,6 +29,7 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
 
     stack_ = new QStackedWidget(this);
     stack_->setObjectName("RibbonStrip");
+    stack_->setAttribute(Qt::WA_StyledBackground, true);
     stack_->setFixedHeight(84);
     stack_->setMaximumHeight(84);
     root->addWidget(stack_);
@@ -107,6 +109,7 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
         hl->addWidget(makeGroup(QStringLiteral("刀口与钻孔"), {
             makeLargeToolBtn(QStringLiteral("加刀口"), "notch", "add_notch", ToolId::AddNotch),
             makeLargeToolBtn(QStringLiteral("点上刀口"), "notch_point", "add_notch_on_point", ToolId::AddNotchOnPoint),
+            makeLargeActionBtn(QStringLiteral("剪口设置"), "notch", "notch_settings", "notch_settings"),
             makeLargeToolBtn(QStringLiteral("钻孔钮位"), "drill", "drill_hole", ToolId::DrillHole)
         }));
         hl->addStretch(1);
@@ -245,6 +248,8 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
         hl->addWidget(makeGroup(QStringLiteral("交互与颜色"), {
             cursorHintBtn,
             makeLargeActionBtn(QStringLiteral("面料颜色"), "palette", "fabric_color_mgr", "fabric_color_mgr"),
+            makeLargeActionBtn(QStringLiteral("线型与线宽"), "line_style", "line_style_settings", "line_style_settings"),
+            makeLargeActionBtn(QStringLiteral("剪口设置"), "notch", "notch_settings", "notch_settings"),
             makeLargeActionBtn(QStringLiteral("内部F5"), "internal_seam", "toggle_internal_seam_f5", "toggle_internal_seam_f5")
         }));
         hl->addWidget(makeSeparator());
@@ -289,6 +294,7 @@ FluentRibbon::FluentRibbon(QWidget* parent) : QWidget(parent) {
 QWidget* FluentRibbon::buildUnifiedTitleBar() {
     headerBar_ = new QWidget(this);
     headerBar_->setObjectName("UnifiedTitleBar");
+    headerBar_->setAttribute(Qt::WA_StyledBackground, true);
 #ifdef Q_OS_MACOS
     headerBar_->setFixedHeight(38);
     auto* lay = new QHBoxLayout(headerBar_);

@@ -16,10 +16,12 @@ enum class CornerType : int {
 };
 
 enum class NotchType : int {
-    Slit = 0,
-    VNotch = 1,
-    TNotch = 2,
-    Castle = 3
+    Slit = 0,    // I 型切口
+    VNotch = 1,  // V 型
+    TNotch = 2,  // T 型
+    Castle = 3,  // BOX 方形/城墙口
+    UNotch = 4,  // U 型
+    LNotch = 5   // L 型
 };
 
 enum class GrainConstraint : int {
@@ -135,6 +137,7 @@ struct PatternDocument {
 };
 
 // Piece utilities
+PDS_GEO_API void computeSegmentBezier(const std::vector<ContourPoint>& pts, size_t segIdx, bool closed, Vec2& outC1, Vec2& outC2);
 PDS_GEO_API std::vector<Vec2> rawBoundaryPoints(const Piece& piece);
 PDS_GEO_API std::vector<Vec2> tessellateBoundary(const std::vector<ContourPoint>& pts, bool closed = true, double chordTolMm = 0.5);
 PDS_GEO_API std::vector<Vec2> pieceWorldCutPolygon(const Piece& piece, double chordTolMm = 0.5);
@@ -144,6 +147,7 @@ PDS_GEO_API BBox pieceWorldBBox(const Piece& piece);
 PDS_GEO_API BBox documentWorldBBox(const PatternDocument& doc);
 PDS_GEO_API void ensureCCWWinding(Piece& piece);
 PDS_GEO_API Vec2 notchAnchorLocal(const Piece& piece, const Notch& notch, Vec2* outInwardNormal = nullptr);
+PDS_GEO_API std::vector<std::vector<Vec2>> notchLocalPolylines(const Piece& piece, const Notch& notch, bool projectToSeam = false);
 PDS_GEO_API void ensureValidIds(PatternDocument& doc);
 PDS_GEO_API double segmentArcLength(const Piece& piece, int segIdx);
 PDS_GEO_API double pieceTotalPerimeter(const Piece& piece);
